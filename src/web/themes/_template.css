@@ -1,0 +1,27 @@
+/* name: My theme */
+/*
+  Michiamp theme template.
+  1. Edit this file or copy it with another name (e.g. blue.css) into this same folder.
+  2. Change "name:" on the first line: it is the name shown in the theme list.
+  3. Save and pick the theme in Settings (if it was already selected, select it again to reload).
+  You can add any CSS besides the variables (see web/themes/classic-amp.css for an example).
+*/
+:root {
+  --bg: #141418;          /* window background */
+  --bg2: #1d1d23;         /* cards / rows on hover */
+  --bg3: #2a2a32;         /* controls, slider tracks */
+  --fg: #f2f2f5;          /* main text */
+  --fg2: #a5a5b0;         /* secondary text */
+  --accent: #ff8a3d;      /* accent color */
+  --accent-fg: #ffffff;   /* text on accent */
+  --line: #2c2c34;        /* separators */
+  --lcd-fg: #ffb070;      /* title and times */
+  --lcd-bg: transparent;  /* title background */
+  --toast-bg: #141418;    /* background of notices (volume, repeat...) in the title */
+  --font: "Segoe UI", sans-serif;
+  --font-lcd: "Consolas", monospace;
+  --radius: 8px;          /* album art corners */
+  --viz-a: #ff8a3d;       /* visualizer (bottom) */
+  --viz-b: #ffc23d;       /* visualizer (middle) */
+  --viz-c: #ff3d6e;       /* visualizer (top) */
+}

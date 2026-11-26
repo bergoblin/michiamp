@@ -1,0 +1,42 @@
+/* name: Retro 98 */
+/* Late-90s desktop: silver gray, beveled borders and a blue title bar. */
+:root {
+  --bg: #c0c0c0;
+  --bg2: #d4d0c8;
+  --bg3: #a8a8a8;
+  --fg: #000000;
+  --fg2: #404040;
+  --accent: #000080;
+  --accent-fg: #ffffff;
+  --line: #808080;
+  --lcd-fg: #ffffff;
+  --lcd-bg: linear-gradient(90deg, #000080, #1084d0);
+  --toast-bg: #000080;
+  --font: Tahoma, "MS Sans Serif", "Segoe UI", sans-serif;
+  --font-lcd: Tahoma, "MS Sans Serif", sans-serif;
+  --radius: 0px;
+  --viz-a: #008080;
+  --viz-b: #0000ff;
+  --viz-c: #ff00ff;
+}
+body { font-size: 12px; }
+#bar { background: #c0c0c0; border-bottom: 2px solid #808080; box-shadow: inset 1px 1px 0 #fff, inset -1px -1px 0 #404040; }
+#art { border-radius: 0; box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #fff, inset 2px 2px 0 #404040; background: #fff; }
+#titleBox { padding: 2px 6px; font-weight: 700; font-size: 13px; }
+#sub { color: #000; }
+#prog .time { color: #000; opacity: 1; }
+.cb, .tb, .cb.sm, .cb.play {
+  border-radius: 0; background: #c0c0c0; color: #000;
+  box-shadow: inset -1px -1px 0 #404040, inset 1px 1px 0 #fff, inset -2px -2px 0 #808080;
+}
+.cb:active, .tb:active, .tb.on { box-shadow: inset 1px 1px 0 #404040, inset -1px -1px 0 #fff, inset 2px 2px 0 #808080; background: #b4b4b4; color: #000; }
+.cb:hover, .tb:hover, .cb.play:hover { background: #c8c8c8; color: #000; }
+.cb.sm { color: #000; }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 0; box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #fff; }
+input[type=range]::-webkit-slider-thumb { opacity: 1; border-radius: 0; width: 10px; height: 16px; margin-top: -6px; background: #c0c0c0; box-shadow: inset -1px -1px 0 #404040, inset 1px 1px 0 #fff; }
+.btn, .btn.ghost, select { border-radius: 0; background: #c0c0c0; color: #000; border: 0; box-shadow: inset -1px -1px 0 #404040, inset 1px 1px 0 #fff, inset -2px -2px 0 #808080; }
+.sw { border-radius: 0; background: #fff; box-shadow: inset 1px 1px 0 #808080, inset -1px -1px 0 #fff; }
+.sw::after { border-radius: 0; background: #808080; }
+.sw:checked { background: #fff; }
+.sw:checked::after { background: #000080; }
+h4 { color: #000080; }

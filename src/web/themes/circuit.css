@@ -1,0 +1,36 @@
+/* name: Circuit */
+/* Circuit board: solder-mask green with copper traces, vias and LEDs in the background. */
+:root {
+  --bg: #071a0f;
+  --bg2: #0c2416;
+  --bg3: #143520;
+  --fg: #d8f5e2;
+  --fg2: #7fae90;
+  --accent: #e3a33c;
+  --accent-fg: #08180f;
+  --line: #133a24;
+  --lcd-fg: #58ff96;
+  --lcd-bg: #031008;
+  --toast-bg: #031008;
+  --font: "Segoe UI", sans-serif;
+  --font-lcd: Consolas, "Lucida Console", monospace;
+  --radius: 2px;
+  --viz-a: #2fdc78;
+  --viz-b: #b4ff5a;
+  --viz-c: #ffd23c;
+  --pcb: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='120'%3E%3Cg fill='none' stroke='%23c88a2c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 20h46l12 12h52l10-12h80'/%3E%3Cpath d='M0 64h24l14 14h70l14-14h78'/%3E%3Cpath d='M60 120V98l12-12h40'/%3E%3Cpath d='M150 0v30l-14 14h-24'/%3E%3Cpath d='M0 104h16l10-10h14'/%3E%3Cpath d='M184 0v120'/%3E%3Cpath d='M168 120v-18l-8-8h-18'/%3E%3C/g%3E%3Cg fill='%23c88a2c'%3E%3Ccircle cx='112' cy='86' r='4'/%3E%3Ccircle cx='112' cy='44' r='4'/%3E%3Ccircle cx='40' cy='94' r='4'/%3E%3Ccircle cx='142' cy='94' r='4'/%3E%3C/g%3E%3Cg fill='%23071a0f'%3E%3Ccircle cx='112' cy='86' r='1.6'/%3E%3Ccircle cx='112' cy='44' r='1.6'/%3E%3Ccircle cx='40' cy='94' r='1.6'/%3E%3Ccircle cx='142' cy='94' r='1.6'/%3E%3C/g%3E%3C/svg%3E");
+}
+/* Traces across the whole window, faint enough not to hurt readability */
+body { background: linear-gradient(rgba(7, 26, 15, .9), rgba(7, 26, 15, .9)), var(--pcb), var(--bg); }
+#bar {
+  background: linear-gradient(rgba(10, 32, 19, .55), rgba(7, 26, 15, .75)), var(--pcb), #0b2416;
+  border-bottom: 1px solid #1e4a2e;
+}
+#art { border: 1px solid #c88a2c; box-shadow: 0 0 0 2px #08180f, 0 0 0 3px #1e4a2e; }
+#titleBox { padding: 1px 6px; border: 1px solid #1e4a2e; text-shadow: 0 0 6px rgba(88, 255, 150, .55); }
+#prog .time { background: #031008; border: 1px solid #1e4a2e; padding: 0 3px; opacity: 1; }
+.cb.play { background: radial-gradient(circle at 40% 35%, #ffd27a, #c88a2c 60%, #7a5214); color: #08180f; box-shadow: 0 0 0 2px #08180f, 0 0 0 3px #c88a2c; }
+.cb.play:hover { background: radial-gradient(circle at 40% 35%, #ffe2a0, #e0a040 60%, #8a5c18); color: #08180f; }
+.tb.on { box-shadow: inset 0 0 0 1px #58ff96; color: #58ff96; }
+input[type=range]::-webkit-slider-thumb { opacity: 1; border-radius: 1px; background: #c88a2c; }
+.row { border-bottom-color: rgba(200, 138, 44, .18); }

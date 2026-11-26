@@ -1,0 +1,18 @@
+/* name: Synthwave */
+:root {
+  --bg: #1a1033;
+  --bg2: #241748;
+  --bg3: #35215f;
+  --fg: #fbeaff;
+  --fg2: #b9a3d9;
+  --accent: #ff4fd8;
+  --accent-fg: #1a1033;
+  --line: #2c1b55;
+  --lcd-fg: #4ff3ff;
+  --toast-bg: #261552;
+  --viz-a: #4ff3ff;
+  --viz-b: #ff4fd8;
+  --viz-c: #ffd84f;
+}
+#bar { background: linear-gradient(180deg, #2a1658, #1a1033); }
+#titleBox { text-shadow: 0 0 8px rgba(79, 243, 255, .55); }

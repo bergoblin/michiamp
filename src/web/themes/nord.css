@@ -1,0 +1,14 @@
+/* name: Nord */
+:root {
+  --bg: #2e3440;
+  --bg2: #3b4252;
+  --bg3: #434c5e;
+  --fg: #eceff4;
+  --fg2: #a3adbf;
+  --accent: #88c0d0;
+  --accent-fg: #2e3440;
+  --line: #3b4252;
+  --viz-a: #8fbcbb;
+  --viz-b: #88c0d0;
+  --viz-c: #b48ead;
+}

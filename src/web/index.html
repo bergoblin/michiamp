@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://themes.michiamp.local; img-src 'self' data: https:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Michiamp</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" id="skinLink">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M10.6 9.2 5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2z"/></symbol>
+  <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></symbol>
+  <symbol id="i-repeat1" viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2zm-4-2V9h-1l-2 1v1h1.5v4z"/></symbol>
+  <symbol id="i-like" viewBox="0 0 24 24"><path d="M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6c-.4.4-.6.9-.6 1.4v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z"/></symbol>
+  <symbol id="i-like-o" viewBox="0 0 24 24"><path d="M9 21h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L14.2 1 7.6 7.6C7.2 8 7 8.5 7 9v10a2 2 0 0 0 2 2zM9 9l4.3-4.3L12 10h9v2l-3 7H9zM1 9h4v12H1z"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm0-6a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm0 12a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM7 19h14v-2H7zm0-6h14v-2H7zm0-8v2h14V5z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M10 3.5a6.5 6.5 0 0 1 5.2 10.4l4.7 4.7-1.4 1.4-4.7-4.7A6.5 6.5 0 1 1 10 3.5zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9z"/></symbol>
+  <symbol id="i-lyrics" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 1-2zM7.5 7h3.5v3.2L9.6 13H7.8l1.1-2.8H7.5zm5.5 0h3.5v3.2L15.1 13h-1.8l1.1-2.8H13z"/></symbol>
+  <symbol id="i-eq" viewBox="0 0 24 24"><path d="M5 3h2v6h2v2H3V9h2zm0 10h2v8H5zm6-10h2v10h2v2H9v-2h2zm0 14h2v4h-2zm6-14h2v2h2v2h-6V5h2zm0 6h2v12h-2z"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></symbol>
+  <symbol id="i-exitfs" viewBox="0 0 24 24"><path d="M5 16h3v3h2v-5H5zm3-8H5v2h5V5H8zm6 11h2v-3h3v-2h-5zm2-11V5h-2v5h5V8z"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm11.5-1.3v2.1a2.5 2.5 0 0 1 0 4.4v2.1a4.5 4.5 0 0 0 0-8.6z"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v3.5l4-3v9l-4-3V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm13 0v-3h2v3h3v2h-3v3h-2v-3h-3v-2z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18.3 7.1 16.9 5.7 12 10.6 7.1 5.7 5.7 7.1l4.9 4.9-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m7 14 5-5 5 5z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5z"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.2V21h3.8L17.8 10l-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></symbol>
+  <symbol id="i-mini" viewBox="0 0 24 24"><path d="M3 5h18v14H3zm2 2v10h14V7zm6 5h7v4h-7z"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M3 5h18v14H3zm2 4v8h14V9z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v8h14V7zM1 18h22v1.5a.5.5 0 0 1-.5.5h-21a.5.5 0 0 1-.5-.5z"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96z"/></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+</svg>
+
+<header id="bar">
+  <div id="menubar" hidden>
+    <button class="mb" data-menu="file" data-i18n="mFile"></button>
+    <button class="mb" data-menu="view" data-i18n="mView"></button>
+    <button class="mb" data-menu="play" data-i18n="mPlay"></button>
+    <button class="mb" data-menu="help" data-i18n="mHelp"></button>
+    <span class="mbHint" data-i18n="mHint"></span>
+  </div>
+  <div id="art" data-i18n-title="artHint">
+    <img id="artImg" alt="">
+    <svg class="ph"><use href="#i-note"/></svg>
+    <canvas id="viz" width="200" height="60"></canvas>
+  </div>
+  <div id="main">
+    <div id="top">
+      <div id="meta">
+        <div id="titleBox" class="lcd"><span id="title">Michiamp</span><span id="toast" hidden></span></div>
+        <div id="sub" class="ell"><span id="subText"></span><button id="loginBtn" class="link" data-i18n="login" hidden></button></div>
+      </div>
+      <nav id="tools">
+        <button class="tb" data-mode="search" data-i18n-title="search"><svg><use href="#i-search"/></svg></button>
+        <button class="tb" data-mode="lyrics" data-i18n-title="lyrics"><svg><use href="#i-lyrics"/></svg></button>
+        <button class="tb" data-mode="queue" data-i18n-title="queue"><svg><use href="#i-queue"/></svg></button>
+        <span class="tsep"></span>
+        <button class="tb" data-mode="eq" data-i18n-title="eq"><svg><use href="#i-eq"/></svg></button>
+        <button class="tb" data-mode="settings" data-i18n-title="settings"><svg><use href="#i-settings"/></svg></button>
+      </nav>
+    </div>
+    <div id="ctrl">
+      <button class="cb sm" id="shuffleBtn" data-i18n-title="shuffle"><svg><use href="#i-shuffle"/></svg></button>
+      <button class="cb" id="prevBtn" data-i18n-title="prev"><svg><use href="#i-prev"/></svg></button>
+      <button class="cb play" id="playBtn" data-i18n-title="playPause"><svg><use id="playUse" href="#i-play"/></svg></button>
+      <button class="cb" id="nextBtn" data-i18n-title="next"><svg><use href="#i-next"/></svg></button>
+      <button class="cb sm" id="repeatBtn" data-i18n-title="repeatOff"><svg><use id="repeatUse" href="#i-repeat"/></svg></button>
+      <button class="cb sm" id="likeBtn" data-i18n-title="like"><svg><use id="likeUse" href="#i-like-o"/></svg></button>
+      <span class="grow"></span>
+      <button class="cb sm" id="avBtn" data-i18n-title="videoToggle" hidden><svg><use href="#i-video"/></svg></button>
+      <button class="cb sm" id="addBtn" data-i18n-title="addToList"><svg><use href="#i-add"/></svg></button>
+      <span id="volWrap">
+        <button class="cb sm" id="muteBtn" data-i18n-title="mute"><svg><use id="volUse" href="#i-vol"/></svg></button>
+        <input id="vol" type="range" min="0" max="100" value="100" step="1">
+        <input id="balance" type="range" min="-100" max="100" step="1" value="0" data-i18n-title="balance">
+      </span>
+      <button class="cb sm" id="miniRestore" data-i18n-title="restore"><svg><use href="#i-restore"/></svg></button>
+    </div>
+    <div id="prog">
+      <span id="cur" class="time lcd">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" step="1">
+      <button id="dur" class="time lcd" data-i18n-title="remaining">0:00</button>
+    </div>
+  </div>
+</header>
+
+<main id="panel">
+  <!-- Queue -->
+  <section id="queuePanel" class="pane" hidden>
+    <div class="tabs">
+      <button class="tab" data-tab="queue" data-i18n="queueTitle"></button>
+      <button class="tab" data-tab="lists" data-i18n="myLists"></button>
+    </div>
+    <div id="queueView">
+      <div class="paneHead"><span id="queueInfo"></span>
+        <span><button class="link" id="queueSave" data-i18n="saveQueue"></button><button class="link" id="queueRefresh" data-i18n="refresh"></button></span>
+      </div>
+      <ol id="queueList" class="list"></ol>
+      <div id="queueEmpty" class="state" data-i18n="queueEmpty" hidden></div>
+    </div>
+    <div id="listsView" hidden></div>
+  </section>
+
+  <!-- Search -->
+  <section id="searchPanel" class="pane" hidden>
+    <div class="searchTop">
+      <button class="cb sm" id="backBtn" data-i18n-title="back" hidden><svg><use href="#i-back"/></svg></button>
+      <form id="searchForm" class="searchRow" autocomplete="off">
+        <svg><use href="#i-search"/></svg>
+        <input id="searchInput" type="search" spellcheck="false">
+      </form>
+      <button type="button" class="ytmBtn" id="exploreBtn" data-i18n-title="exploreHint">
+        <svg><use href="#i-open"/></svg><span>YouTube Music</span>
+      </button>
+    </div>
+    <div id="chips" class="chips" hidden></div>
+    <div id="searchResults"></div>
+  </section>
+
+  <!-- Lyrics -->
+  <section id="lyricsPanel" class="pane" hidden>
+    <div id="lyricsText"></div>
+    <div id="lyricsSource"></div>
+  </section>
+
+  <!-- Equalizer -->
+  <section id="eqPanel" class="pane" hidden>
+    <div class="eqHead">
+      <label class="chk"><input type="checkbox" id="eqOn" class="sw"><span data-i18n="eqOn"></span></label>
+      <span class="grow"></span>
+      <select id="eqPreset"></select>
+      <button class="link" id="eqReset" data-i18n="reset"></button>
+    </div>
+    <canvas id="eqCurve" width="600" height="70"></canvas>
+    <div id="eqSliders"></div>
+    <div class="muted small" data-i18n="eqNote"></div>
+  </section>
+
+  <!-- Settings -->
+  <section id="settingsPanel" class="pane" hidden>
+    <h4 data-i18n="secAccount"></h4>
+    <div class="row"><span class="lt"><span id="accountState"></span><small class="desc" data-i18n="d_account"></small></span>
+      <button class="btn ghost" id="accountBtn"></button>
+    </div>
+    <h4 data-i18n="secPlayback"></h4>
+    <label class="row"><span class="lt"><span data-i18n="resume"></span><small class="desc" data-i18n="d_resume"></small></span><input type="checkbox" class="sw" data-set="resume"></label>
+    <div class="row"><span class="lt"><span data-i18n="videoQuality"></span><small class="desc" data-i18n="d_videoQuality"></small></span>
+      <select data-sel="videoQuality">
+        <option value="auto" data-i18n="qAuto"></option>
+        <option value="hd1080">1080p</option>
+        <option value="hd720">720p</option>
+        <option value="large">480p</option>
+        <option value="medium">360p</option>
+        <option value="small">240p</option>
+        <option value="tiny">144p</option>
+      </select>
+    </div>
+    <div class="row muted small"><span data-i18n="audioQualityNote"></span><button class="link" id="audioQualityBtn" data-i18n="openYtm"></button></div>
+    <label class="row"><span class="lt"><span data-i18n="mediaKeys"></span><small class="desc" data-i18n="d_mediaKeys"></small></span><input type="checkbox" class="sw" data-set="mediaKeys"></label>
+    <label class="row"><span class="lt"><span data-i18n="instantSearch"></span><small class="desc" data-i18n="d_instantSearch"></small></span><input type="checkbox" class="sw" id="instantChk"></label>
+
+    <h4 data-i18n="secLook"></h4>
+    <div class="row"><span class="lt"><span data-i18n="skin"></span><small class="desc" data-i18n="d_skin"></small></span>
+      <span class="rowCtl">
+        <select id="skinSel"></select>
+        <button class="link" id="openThemes" data-i18n="openThemes"></button>
+      </span>
+    </div>
+    <div class="row"><span class="lt"><span data-i18n="theme"></span><small class="desc" data-i18n="d_theme"></small></span>
+      <div class="seg" id="themeSeg">
+        <button data-theme="system" data-i18n="themeSystem"></button>
+        <button data-theme="dark" data-i18n="themeDark"></button>
+        <button data-theme="light" data-i18n="themeLight"></button>
+      </div>
+    </div>
+    <div class="row"><span class="lt"><span data-i18n="size"></span><small class="desc" data-i18n="d_size"></small></span>
+      <select data-sel="zoom">
+        <option value="1">100 %</option>
+        <option value="1.25">125 %</option>
+        <option value="1.5">150 %</option>
+        <option value="2">200 %</option>
+      </select>
+    </div>
+    <div class="row"><span class="lt"><span data-i18n="peaks"></span><small class="desc" data-i18n="d_peaks"></small></span>
+      <select id="peaksSel">
+        <option value="off" data-i18n="pOff"></option>
+        <option value="vslow" data-i18n="pVerySlow"></option>
+        <option value="slow" data-i18n="pSlow"></option>
+        <option value="medium" data-i18n="pMedium"></option>
+        <option value="fast" data-i18n="pFast"></option>
+        <option value="vfast" data-i18n="pVeryFast"></option>
+      </select>
+    </div>
+    <label class="row"><span class="lt"><span data-i18n="marquee"></span><small class="desc" data-i18n="d_marquee"></small></span><input type="checkbox" class="sw" id="marqueeChk"></label>
+    <div class="row"><span class="lt"><span data-i18n="language"></span><small class="desc" data-i18n="d_language"></small></span>
+      <select data-sel="lang">
+        <option value="auto" data-i18n="langAuto"></option>
+        <option value="es">Español</option>
+        <option value="en">English</option>
+        <option value="pt">Português</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="it">Italiano</option>
+        <option value="ru">Русский</option>
+        <option value="ja">日本語</option>
+        <option value="zh">简体中文</option>
+        <option value="ko">한국어</option>
+      </select>
+    </div>
+
+    <h4 data-i18n="secWindow"></h4>
+    <label class="row"><span class="lt"><span data-i18n="autoStart"></span><small class="desc" data-i18n="d_autoStart"></small></span><input type="checkbox" class="sw" data-set="autoStart"></label>
+    <label class="row"><span class="lt"><span data-i18n="closeToTray"></span><small class="desc" data-i18n="d_closeToTray"></small></span><input type="checkbox" class="sw" data-set="closeToTray"></label>
+    <label class="row"><span class="lt"><span data-i18n="minimizeToTray"></span><small class="desc" data-i18n="d_minimizeToTray"></small></span><input type="checkbox" class="sw" data-set="minimizeToTray"></label>
+    <label class="row"><span class="lt"><span data-i18n="alwaysOnTop"></span><small class="desc" data-i18n="d_alwaysOnTop"></small></span><input type="checkbox" class="sw" data-set="alwaysOnTop"></label>
+
+    <h4 data-i18n="secTrouble"></h4>
+    <div class="row"><span class="lt"><span data-i18n="reloadYtm"></span><small class="desc" data-i18n="d_reload"></small></span>
+      <button class="btn ghost" id="reloadBtn" data-i18n="reloadBtn"></button>
+    </div>
+    <div class="row"><span class="lt"><span data-i18n="resetAll"></span><small class="desc" data-i18n="d_reset"></small></span>
+      <button class="btn ghost" id="resetBtn" data-i18n="resetBtn"></button>
+    </div>
+
+    <div class="foot">
+      <span class="helpLinks">
+        <button class="link first" data-open-help="keys" data-i18n="shortcuts"></button>
+        <button class="link" data-open-help="faq" data-i18n="faq"></button>
+        <button class="link" data-open-help="about" data-i18n="about"></button>
+      </span>
+      <span>
+        <button class="link" id="quitBtn" data-i18n="quit"></button>
+      </span>
+    </div>
+  </section>
+
+  <!-- Help -->
+  <section id="helpPanel" class="pane" hidden>
+    <h4 id="helpTitle"></h4>
+    <div id="helpKeys"><div id="keysTable" class="keys"></div></div>
+    <div id="faqList" hidden></div>
+    <div class="about" id="helpAbout" hidden>
+      <div class="stamp">
+        <div class="stampImg"></div>
+        <div class="stampTx"><span data-i18n="devBy"></span><b>BERGOBLIN</b></div>
+      </div>
+      <div class="aboutDiv"></div>
+      <div class="aboutTx">
+        <img class="aboutLogo" src="img/michiamp.png" alt="">
+        <div class="aboutName">Michiamp</div>
+        <div id="version" class="aboutVer"></div>
+        <div class="aboutNote" data-i18n="disclaimer"></div>
+        <div class="aboutLinks">
+          <button class="btn" id="supportBtn"><svg><use href="#i-heart"/></svg><span data-i18n="support"></span></button>
+          <button class="btn ghost" id="projectBtn"><svg><use href="#i-open"/></svg><span data-i18n="projectPage"></span></button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- Full screen visualizer (songs without video) -->
+<div id="fsViz" hidden>
+  <canvas id="fsCanvas"></canvas>
+  <div class="fsInfo">
+    <img id="fsArt" alt="">
+    <div class="fsMeta"><div id="fsTitle"></div><div id="fsSub"></div><div id="fsTime"></div></div>
+  </div>
+  <div id="fsToast" hidden></div>
+  <div id="fsFlash"><svg><use id="fsFlashUse" href="#i-play"/></svg></div>
+  <div id="fsCtl">
+    <div class="fsRow"><span id="fsCur" class="fsT">0:00</span><input id="fsSeek" type="range" min="0" max="1000" value="0" step="1"><span id="fsDur" class="fsT">0:00</span></div>
+    <div class="fsRow fsBtns">
+      <button data-fs="prev" data-i18n-title="prev"><svg><use href="#i-prev"/></svg></button>
+      <button data-fs="pp" class="fsPlay" data-i18n-title="playPause"><svg><use id="fsPlayUse" href="#i-play"/></svg></button>
+      <button data-fs="next" data-i18n-title="next"><svg><use href="#i-next"/></svg></button>
+      <span class="fsVolWrap">
+        <button data-fs="mute" data-i18n-title="mute"><svg><use id="fsVolUse" href="#i-vol"/></svg></button>
+        <input id="fsVol" type="range" min="0" max="100" value="100" step="1">
+      </span>
+      <span class="grow"></span>
+      <span class="fxWrap">
+        <div id="fxMenu" hidden></div>
+        <button data-fs="mode" class="fsMode" data-i18n-title="vizModeHint"><svg><use href="#i-eq"/></svg><span id="fsModeName"></span><svg class="fxCaret"><use href="#i-up"/></svg></button>
+      </span>
+      <button data-fs="exit" data-i18n-title="exitFs"><svg><use href="#i-exitfs"/></svg></button>
+    </div>
+  </div>
+</div>
+
+
+<script src="i18n.js"></script>
+<script src="lang/fr.js"></script>
+<script src="lang/de.js"></script>
+<script src="lang/it.js"></script>
+<script src="lang/ru.js"></script>
+<script src="lang/ja.js"></script>
+<script src="lang/zh.js"></script>
+<script src="lang/ko.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

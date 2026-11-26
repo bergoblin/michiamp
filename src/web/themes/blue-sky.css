@@ -1,0 +1,55 @@
+/* name: Blue Sky */
+/* Inspired by early-2000s desktops: bright blue title bar, green button, beige background and Tahoma. */
+:root {
+  --bg: #ece9d8;
+  --bg2: #f6f4ec;
+  --bg3: #d4d0c8;
+  --fg: #000000;
+  --fg2: #4b4b4b;
+  --accent: #316ac5;
+  --accent-fg: #ffffff;
+  --line: #c9c4b1;
+  --lcd-fg: #ffffff;
+  --lcd-bg: transparent;
+  --toast-bg: #0a5fe6;
+  --font: Tahoma, "Segoe UI", sans-serif;
+  --font-lcd: "Trebuchet MS", Tahoma, sans-serif;
+  --radius: 3px;
+  --viz-a: #2f8f1f;
+  --viz-b: #6fd23f;
+  --viz-c: #ffffff;
+}
+body { font-size: 12px; }
+/* Bar with the title bar gradient of that era */
+#bar {
+  background: linear-gradient(180deg, #0997ff 0%, #0053ee 8%, #0050ee 40%, #0055f0 70%, #0066ff 88%, #0053d8 96%, #003dab 100%);
+  border-bottom: 1px solid #002a8a;
+  color: #fff;
+}
+#titleBox { font-weight: 700; font-size: 15px; letter-spacing: .01em; text-shadow: 1px 1px 0 #0b2a8f; }
+#sub, #sub .lnk, #subText, #sub .muted { color: #d9e6ff; }
+#prog .time { color: #fff; opacity: 1; text-shadow: 1px 1px 0 #0b2a8f; }
+#art { border: 1px solid #002a8a; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+/* Bar buttons styled like title bar buttons */
+.tb { border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#3d8bff, #1f5be0 60%, #1f50cf); color: #fff; box-shadow: inset 0 0 1px rgba(0,0,0,.35); }
+.tb:hover { background: linear-gradient(#5ea0ff, #2f6ef0 60%, #2a60e0); color: #fff; }
+.tb.on { background: linear-gradient(#1a46b8, #2a62e0); color: #fff; }
+.tsep { background: rgba(255,255,255,.35); }
+.cb, .cb.sm { color: #fff; }
+.cb:hover { background: rgba(255,255,255,.18); color: #fff; }
+.cb.on, .cb.sm.on { color: #b6ff8f; }
+/* Main button: the green of the start button */
+.cb.play { background: linear-gradient(#5cc948, #3a9a2a 55%, #2f8a20); color: #fff; border: 1px solid #1d5f12; box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 1px 2px rgba(0,0,0,.35); }
+.cb.play:hover { background: linear-gradient(#72d95c, #45ac33 55%, #36972a); color: #fff; }
+#bar input[type=range]::-webkit-slider-runnable-track { background: linear-gradient(to right, #8fe36b var(--p), rgba(0,0,0,.3) var(--p)); }
+#bar #balance::-webkit-slider-runnable-track { background: linear-gradient(#fff, #fff) center / 1px 100% no-repeat, linear-gradient(to right, rgba(0,0,0,.3) var(--a, 50%), #8fe36b var(--a, 50%), #8fe36b var(--b, 50%), rgba(0,0,0,.3) var(--b, 50%)); }
+input[type=range]::-webkit-slider-thumb { opacity: 1; background: linear-gradient(#fff, #dcdcdc); border: 1px solid #5a7edc; }
+/* Panel: classic controls */
+.btn, .btn.ghost { border-radius: 3px; border: 1px solid #003c74; background: linear-gradient(#ffffff, #ecebe6 86%, #d6d0c5); color: #000; font-weight: 400; }
+.btn:hover, .btn.ghost:hover { box-shadow: inset 0 0 0 2px #f8b636; }
+select { background: #fff; color: #000; border: 1px solid #7f9db9; border-radius: 0; }
+.sw { background: #fff; border: 1px solid #1c5180; border-radius: 3px; }
+.sw::after { border-radius: 2px; background: #9aa6b8; top: 2px; }
+.sw:checked { background: #fff; }
+.sw:checked::after { background: #21a121; }
+h4 { color: #0b3d91; }
