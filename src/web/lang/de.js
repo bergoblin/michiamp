@@ -11,7 +11,7 @@ I18N.de = {
   search: "Suchen (Strg+F)",
   lyrics: "Songtext (L)",
   eq: "Equalizer (G)",
-  settings: "Einstellungen (Ctrl+O)",
+  settings: "Einstellungen (Strg+O)",
   shuffle: "Zufall (S)",
   prev: "Zurück (Shift+←)",
   next: "Weiter (Shift+→)",

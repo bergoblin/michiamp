@@ -80,7 +80,16 @@
     html.mb-nocursor, html.mb-nocursor * { cursor: none !important; }
 
     /* Controls over the full screen video */
-    #mb-ctl, #mb-ctl *, #mb-cc, #mb-cc *, #mb-osd, #mb-flash, #mb-flash * { visibility: visible !important; }
+    #mb-ctl, #mb-ctl *, #mb-cc, #mb-cc *, #mb-osd, #mb-flash, #mb-flash *, #mb-keep { visibility: visible !important; }
+    /* Always something drawn over the picture of the full screen video: otherwise Chromium hands the video to a
+       direct overlay and changes outside the picture (the volume message over the black bars of a letterboxed
+       video) were not shown until the controls came back. It sits in the center, which is always inside the
+       picture whatever its shape: 2 px of black at 1 %, invisible over dark video and a couple of levels over white. */
+    #mb-keep {
+      display: none; position: fixed; left: 50%; top: 50%; width: 2px; height: 2px; margin: -1px 0 0 -1px; z-index: 2147483647;
+      background: rgba(0,0,0,.01); pointer-events: none;
+    }
+    html.mb-full #mb-keep { display: block; }
     #mb-ctl {
       display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483647;
       padding: 40px 28px 18px; font: 13px "Segoe UI", system-ui, sans-serif; color: #fff;
@@ -119,8 +128,10 @@
     #mb-osd {
       display: none; position: fixed; right: 4vw; top: 6vh; z-index: 2147483647; padding: 8px 18px; border-radius: 20px;
       background: rgba(0,0,0,.6); color: #fff; font: 15px "Segoe UI", system-ui, sans-serif; pointer-events: none;
+      opacity: 0; transition: opacity .15s; will-change: opacity;
     }
-    html.mb-full #mb-osd.mb-show { display: block; }
+    html.mb-full #mb-osd { display: block; }
+    #mb-osd.mb-show { opacity: 1; }
     #mb-ctl .mb-title { font-size: 15px; font-weight: 600; margin: 0 6px 8px; text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #mb-cc {
       display: none; position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 2147483646;
@@ -298,6 +309,9 @@
     const fl = document.createElement("div");
     fl.id = "mb-flash";
     document.body.appendChild(fl);
+    const keep = document.createElement("div");
+    keep.id = "mb-keep";
+    document.body.appendChild(keep);
     clearInterval(ctlTimer);
     ctlTimer = setInterval(() => { if (view === "full") { updateCtl(); updateCaptionText(); } }, 250);
   }

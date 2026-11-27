@@ -1010,6 +1010,9 @@ namespace Michiamp
 
         // Invisible margin between the window rectangle and its visible border (Windows 10/11)
         private Padding _inset = Padding.Empty;
+        // Cursor and window position when a move starts (snapping works from them)
+        private Point _dragCursor0;
+        private Rectangle _dragRect0;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
@@ -1263,13 +1266,39 @@ namespace Michiamp
             const int WM_MOVING = 0x0216;
             const int WM_EXITSIZEMOVE = 0x0232;
             const int WM_ENTERSIZEMOVE = 0x0231;
-            if (m.Msg == WM_ENTERSIZEMOVE) { _inSizeMove = true; MeasureFrameInsets(); }
+            if (m.Msg == WM_ENTERSIZEMOVE)
+            {
+                _inSizeMove = true;
+                MeasureFrameInsets();
+                _dragCursor0 = Cursor.Position;
+                _dragRect0 = Bounds;
+            }
             if (m.Msg == WM_EXITSIZEMOVE) _inSizeMove = false;
             if (m.Msg == WM_MOVING && !_fullScreen && WindowState == FormWindowState.Normal && m.LParam != IntPtr.Zero)
             {
                 // Snapping: the visible window border sticks to the work area edges and corners
                 var rc = (RECT)Marshal.PtrToStructure(m.LParam, typeof(RECT));
                 int w = rc.right - rc.left, h = rc.bottom - rc.top;
+                // The proposed position always comes from the cursor, never from the previous (snapped) one:
+                // some Windows builds move the drag rectangle by the mouse delta from the last position,
+                // so a snapped edge kept pulling the window back and it could not be dragged away.
+                if ((Control.MouseButtons & MouseButtons.Left) != 0)   // mouse drag (a keyboard move keeps the system position)
+                {
+                    Point cur = Cursor.Position;
+                    if (_dragRect0.Width != w || _dragRect0.Height != h)
+                    {
+                        // The size changed (restored from maximized, or another monitor scaling): Windows has just
+                        // placed the window under the cursor, so continue from there
+                        _dragRect0 = new Rectangle(rc.left, rc.top, w, h);
+                        _dragCursor0 = cur;
+                    }
+                    else
+                    {
+                        rc.left = _dragRect0.Left + cur.X - _dragCursor0.X;
+                        rc.top = _dragRect0.Top + cur.Y - _dragCursor0.Y;
+                        rc.right = rc.left + w; rc.bottom = rc.top + h;
+                    }
+                }
                 int vl = rc.left + _inset.Left, vt = rc.top + _inset.Top, vr = rc.right - _inset.Right, vb = rc.bottom - _inset.Bottom;
                 Rectangle wa = Screen.FromRectangle(Rectangle.FromLTRB(vl, vt, vr, vb)).WorkingArea;
                 int snap = (int)(18 * DpiScale);

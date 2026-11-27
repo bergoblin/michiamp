@@ -2,6 +2,13 @@
 
 All notable changes to Michiamp are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.2] - 2026-11-26
+
+### Fixed
+- The window could get stuck at a screen edge or corner while dragging it (it snapped back and would not come away), mostly with smooth, high-precision mice. Moving it is fluid again and it only snaps when you get close to an edge.
+- Full screen video: the volume percentage (and other messages) now shows even while the controls are hidden. With some videos it only appeared after moving the mouse.
+- German: the Settings tooltip shows "Strg+O".
+
 ## [0.9.1] - 2026-11-26
 
 ### Added
