@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -30,7 +29,7 @@ namespace Michiamp
         private const string YtmUrl = "https://music.youtube.com/";
         private const int MinWidthDip = 460;
         private const int MinContentDip = 220;
-        private const int ArtRadiusDip = 8;
+        private float _artRadiusDip = 8;   // corner radius of the artwork (from the theme)
 
         private static readonly string[] Modes = { "compact", "lyrics", "queue", "search", "eq", "settings", "help" };
 
@@ -90,6 +89,13 @@ namespace Michiamp
         private int _dpi = 96;
         private Rectangle _forceBounds;   // exact bounds being restored (leaving the mini player), kept even across monitors
         private Size _dpiKeep;            // size in interface px to keep while changing monitor (set in WM_GETDPISCALEDSIZE)
+        // The window size the user chose (or Michiamp set), in interface px. Only resizing by hand or by Michiamp
+        // changes it; Windows moving the window (other monitor, Win+arrows, minimize, maximize) does not, and
+        // the window gets it back afterwards.
+        private Size _lastCss;
+        private FormWindowState _lastWinState = FormWindowState.Normal;
+        private bool _inSizeMove, _selfSize;
+        private bool _fsFromMini;         // full screen was opened from the mini player
         private int _minWDip = MinWidthDip;  // minimum client width that shows every control (reported by the interface)
         private const int MagnetDip = 28;    // resize magnet distance (to the minimum width and to the ideal height)
         private bool _idealApplied;
@@ -171,7 +177,7 @@ namespace Michiamp
             try { int d = GetDpiForWindow(Handle); if (d > 0) _dpi = d; } catch { }
             float dpiSc = ScaleFactor;
             var want = new Size((int)Math.Round(_s.Width * dpiSc), (int)Math.Round(_barDip * dpiSc));
-            if (!_mini && WindowState == FormWindowState.Normal && ClientSize != want) ClientSize = want;
+            if (!_mini && WindowState == FormWindowState.Normal) SetClientSize(want);
             // Force control creation even though the window is hidden.
             _ = _shell.Handle;
             _ = _ytmHost.Handle;
@@ -298,7 +304,10 @@ namespace Michiamp
                     if (int.TryParse(arg, NumberStyles.Integer, CultureInfo.InvariantCulture, out v) && v >= 60 && v <= 300)
                     {
                         _barDip = v;
+                        // A maximized bar stays maximized (ApplyMode restores it to apply the new height)
+                        bool maxBar = _mode == "compact" && WindowState == FormWindowState.Maximized && !_fullScreen && !_mini;
                         ApplyMode();
+                        if (maxBar) WindowState = FormWindowState.Maximized;
                     }
                     break;
                 case "art":
@@ -409,15 +418,17 @@ namespace Michiamp
         /// <summary>Parses the artwork rectangle ("x,y,w,h" in CSS px) reported by the interface.</summary>
         private void ParseArt(string arg)
         {
+            // "x,y,width,height,radius" in interface px
             string[] p = arg.Split(',');
-            float x, y, w, h;
+            float x, y, w, h, rad;
             var ci = CultureInfo.InvariantCulture;
-            if (p.Length == 4 &&
+            if (p.Length >= 4 &&
                 float.TryParse(p[0], NumberStyles.Float, ci, out x) && float.TryParse(p[1], NumberStyles.Float, ci, out y) &&
                 float.TryParse(p[2], NumberStyles.Float, ci, out w) && float.TryParse(p[3], NumberStyles.Float, ci, out h) &&
                 w > 0 && h > 0 && w < 1000 && h < 1000)
             {
                 _artDip = new RectangleF(x, y, w, h);
+                if (p.Length > 4 && float.TryParse(p[4], NumberStyles.Float, ci, out rad) && rad >= 0 && rad < 200) _artRadiusDip = rad;
             }
         }
 
@@ -809,7 +820,7 @@ namespace Michiamp
             if (_mode == "compact")
             {
                 if (WindowState == FormWindowState.Maximized) WindowState = FormWindowState.Normal;
-                if (ClientSize.Height != barPx) ClientSize = new Size(ClientSize.Width, barPx);
+                SetClientSize(new Size(ClientSize.Width, barPx));
             }
             else if (WindowState == FormWindowState.Normal && ClientSize.Height < barPx + (int)(150 * sc))
             {
@@ -847,8 +858,9 @@ namespace Michiamp
                 view = "solo";
                 if (_pip && !_artDip.IsEmpty)
                 {
-                    r = new Rectangle((int)Math.Round(_artDip.X * sc), (int)Math.Round(_artDip.Y * sc),
-                                      (int)Math.Round(_artDip.Width * sc), (int)Math.Round(_artDip.Height * sc));
+                    // Whole pixels that fully cover the artwork, so none of its edge shows around the video
+                    int l = (int)Math.Floor(_artDip.X * sc), t = (int)Math.Floor(_artDip.Y * sc);
+                    r = Rectangle.FromLTRB(l, t, (int)Math.Ceiling(_artDip.Right * sc), (int)Math.Ceiling(_artDip.Bottom * sc));
                     rounded = true;
                 }
             }
@@ -870,7 +882,7 @@ namespace Michiamp
             else
             {
                 _ytmHost.Bounds = r;
-                _ytmHost.Region = rounded ? RoundedRegion(r.Size, (int)Math.Round(ArtRadiusDip * sc)) : null;
+                _ytmHost.Region = rounded ? RoundedRegion(r.Size, (int)Math.Round(_artRadiusDip * sc)) : null;
                 _ytmHost.BringToFront();
             }
             if (old != null) old.Dispose();
@@ -884,18 +896,20 @@ namespace Michiamp
             try { _ytmCtl.Bounds = new Rectangle(0, 0, Math.Max(1, _ytmHost.ClientSize.Width), Math.Max(1, _ytmHost.ClientSize.Height)); } catch { }
         }
 
+        // Rounded corners for the video over the artwork. CreateRoundRectRgn gives the same curve on all four
+        // corners (a region built from a GraphicsPath came out uneven, with flat-looking left corners).
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+
         private static Region RoundedRegion(Size size, int radius)
         {
-            int d = Math.Max(2, radius * 2);
-            using (var path = new GraphicsPath())
-            {
-                path.AddArc(0, 0, d, d, 180, 90);
-                path.AddArc(size.Width - d, 0, d, d, 270, 90);
-                path.AddArc(size.Width - d, size.Height - d, d, d, 0, 90);
-                path.AddArc(0, size.Height - d, d, d, 90, 90);
-                path.CloseFigure();
-                return new Region(path);
-            }
+            if (radius < 1) return new Region(new Rectangle(Point.Empty, size));   // square artwork (some themes)
+            IntPtr h = CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, radius * 2, radius * 2);
+            try { return Region.FromHrgn(h); }
+            finally { DeleteObject(h); }
         }
 
         [DllImport("user32.dll")]
@@ -917,6 +931,22 @@ namespace Michiamp
         private struct SIZE { public int cx, cy; }
 
         /// <summary>Current window content size in interface px (what is kept when changing monitor).</summary>
+        /// <summary>Sets the client size and records it as the window size to keep (see _lastCss).</summary>
+        private void SetClientSize(Size px)
+        {
+            _selfSize = true;
+            try { if (ClientSize != px) ClientSize = px; }
+            finally { _selfSize = false; }
+            if (WindowState == FormWindowState.Normal && !_fullScreen && !_mini) _lastCss = CurrentCssSize();
+        }
+
+        /// <summary>The size to keep when Windows moves the window (falls back to the current one).</summary>
+        private Size KeptCssSize()
+        {
+            if (_mini || _lastCss.IsEmpty) return CurrentCssSize();
+            return new Size(Math.Max(_minWDip, _lastCss.Width), _mode == "compact" ? _barDip : _lastCss.Height);
+        }
+
         private Size CurrentCssSize()
         {
             if (_mini) return new Size(MiniW, MiniH);
@@ -932,9 +962,9 @@ namespace Michiamp
         /// <summary>Enters or leaves the mini player (small borderless window).</summary>
         private void SetMini(bool on)
         {
+            if (on == _mini) { PostShell(_mini ? "m1" : "m0"); return; }   // already there: just keep the interface in sync
+            if (_fullScreen) { _fsFromMini = false; SetFullScreen(false, _fsKind); }   // (no automatic return to the mini player here)
             if (on == _mini) return;
-            if (_fullScreen) SetFullScreen(false, _fsKind);
-            float sc = ScaleFactor;
             SuspendLayout();
             if (on)
             {
@@ -943,8 +973,10 @@ namespace Michiamp
                 _preMiniBounds = Bounds;
                 SaveBounds();
                 _mini = true;
+                _shell.ZoomFactor = 1;   // the interface size setting does not apply to the mini player
                 FormBorderStyle = FormBorderStyle.None;
                 MaximizeBox = false;
+                float sc = ScaleFactor;
                 var sz = new Size((int)Math.Round(MiniW * sc), (int)Math.Round(MiniH * sc));
                 Rectangle wa = Screen.FromControl(this).WorkingArea;
                 Point loc = new Point(wa.Right - sz.Width - 16, wa.Bottom - sz.Height - 16);
@@ -960,11 +992,14 @@ namespace Michiamp
             {
                 SaveMiniPos();
                 _mini = false;
+                _shell.ZoomFactor = _s.Zoom;
                 MaximizeBox = true;
                 FormBorderStyle = FormBorderStyle.Sizable;
+                Size css = _lastCss;   // normal size in interface px, kept while in the mini player
                 _forceBounds = _preMiniBounds;
                 Bounds = _preMiniBounds;
                 _forceBounds = Rectangle.Empty;
+                BeginInvoke(new Action(() => { if (!_mini) ResyncSize(css); }));
                 if (_preMiniState == FormWindowState.Maximized) WindowState = _preMiniState;
             }
             ResumeLayout(true);
@@ -1008,7 +1043,7 @@ namespace Michiamp
         private void SetZoom(double z)
         {
             if (_fullScreen) SetFullScreen(false, _fsKind);
-            if (_mini) SetMini(false);
+            if (_mini) { _s.Zoom = z; return; }   // the mini player keeps its size: the new size applies when leaving it
             float oldSc = ScaleFactor;
             int cssW = (int)Math.Round(ClientSize.Width / oldSc);
             _s.Zoom = z;
@@ -1037,12 +1072,18 @@ namespace Michiamp
                 else _shell.Focus();
                 return;
             }
-            if (on == _fullScreen) return;
+            if (on == _fullScreen)
+            {
+                // Already in that state: tell the interface again, so it can never stay out of sync
+                PostShell(_fullScreen ? (_fsKind == "viz" ? "W1z" : "W1v") : "W0");
+                return;
+            }
             if (on && !Visible) return;
-            if (on && _mini) SetMini(false);
+            Screen fsScreen = Screen.FromControl(this);   // full screen opens where the window (or the mini player) is
+            if (on && _mini) { _fsFromMini = true; SetMini(false); }
             // Black cover while the window resizes, so misplaced content is never visible.
             _cover.BackColor = on || _fsKind == "video" ? Color.Black : BackColor;
-            _cover.Bounds = new Rectangle(Point.Empty, on ? Screen.FromControl(this).Bounds.Size : ClientSize);
+            _cover.Bounds = new Rectangle(Point.Empty, on ? fsScreen.Bounds.Size : ClientSize);
             _cover.Visible = true;
             _cover.BringToFront();
             _cover.Update();
@@ -1055,7 +1096,7 @@ namespace Michiamp
                 _fullScreen = true;
                 if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
                 FormBorderStyle = FormBorderStyle.None;
-                Bounds = Screen.FromControl(this).Bounds;
+                Bounds = fsScreen.Bounds;
                 TopMost = true;
             }
             else
@@ -1077,6 +1118,7 @@ namespace Michiamp
             _coverTimer.Stop();
             _coverTimer.Interval = 1500;
             _coverTimer.Start();
+            if (!on && _fsFromMini) { _fsFromMini = false; SetMini(true); }   // back to the mini player it came from
         }
 
         /// <summary>Removes the black cover shortly after the page reports that it finished resizing.</summary>
@@ -1091,6 +1133,17 @@ namespace Michiamp
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            // Back to normal from minimized or maximized: Windows may have used another monitor's scale meanwhile
+            // (minimized windows are parked off screen), so check the scale and give the window its size back.
+            FormWindowState was = _lastWinState;
+            _lastWinState = WindowState;
+            if (WindowState == FormWindowState.Normal && was != FormWindowState.Normal && IsHandleCreated && !_fullScreen)
+            {
+                Size css = _mini ? new Size(MiniW, MiniH) : _lastCss;
+                BeginInvoke(new Action(() => ResyncSize(css)));
+            }
+            else if (IsHandleCreated && WindowState == FormWindowState.Normal && !_fullScreen && !_mini && (_inSizeMove || _selfSize))
+                _lastCss = CurrentCssSize();
             if (WindowState == FormWindowState.Minimized && _s != null && _s.MinimizeToTray && Visible && !_quitting)
             {
                 // Minimize to tray: disappear from the taskbar
@@ -1102,6 +1155,22 @@ namespace Michiamp
                 if (nc > 0) _nc = nc;
             }
             if (_ytmHost != null) UpdateYtmPlacement();
+        }
+
+        /// <summary>After restoring (from the taskbar or the mini player): use the real monitor scale and the
+        /// size, in interface px, that the window had.</summary>
+        private void ResyncSize(Size css)
+        {
+            if (!IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+            if (_mini) css = new Size(MiniW, MiniH);   // (the state may have changed since this was scheduled)
+            try { int d = GetDpiForWindow(Handle); if (d > 0) _dpi = d; } catch { }
+            if (WindowState == FormWindowState.Normal && !_fullScreen && !css.IsEmpty)
+            {
+                float sc = ScaleFactor;
+                SetClientSize(new Size((int)Math.Round(css.Width * sc), (int)Math.Round(css.Height * sc)));
+            }
+            if (WindowState == FormWindowState.Normal) ApplyMode();   // (ApplyMode would un-maximize the compact bar)
+            UpdateYtmPlacement();
         }
 
         protected override void OnResizeEnd(EventArgs e)
@@ -1156,7 +1225,7 @@ namespace Michiamp
                 int nd = (int)((long)m.WParam & 0xFFFF);
                 if (nd > 0)
                 {
-                    _dpiKeep = CurrentCssSize();
+                    _dpiKeep = KeptCssSize();
                     _dpi = nd;   // from now on, size limits (WM_GETMINMAXINFO) use the new monitor
                     float sc = ScaleFactor;
                     var r = new RECT { right = (int)Math.Round(_dpiKeep.Width * sc), bottom = (int)Math.Round(_dpiKeep.Height * sc) };
@@ -1166,21 +1235,27 @@ namespace Michiamp
                     return;
                 }
             }
+            if (m.Msg == WM_DPICHANGED && WindowState == FormWindowState.Minimized)
+            {
+                // Ignored while minimized (the window is off screen): checked again when it is restored
+                m.Result = IntPtr.Zero;
+                return;
+            }
             if (m.Msg == WM_DPICHANGED)
             {
                 int newDpi = (int)((long)m.WParam & 0xFFFF);
                 Size css = _dpiKeep;
                 _dpiKeep = Size.Empty;
                 bool keep = (!css.IsEmpty || (newDpi > 0 && newDpi != _dpi)) && !_fullScreen && WindowState == FormWindowState.Normal;
-                if (css.IsEmpty) css = CurrentCssSize();
+                if (css.IsEmpty) css = KeptCssSize();
                 if (newDpi > 0) _dpi = newDpi;
                 base.WndProc(ref m);             // moves the window to the rectangle Windows suggests
-                if (!_forceBounds.IsEmpty) Bounds = _forceBounds;
+                if (_fullScreen) Bounds = Screen.FromHandle(Handle).Bounds;   // full screen always covers its whole monitor
+                else if (!_forceBounds.IsEmpty) Bounds = _forceBounds;
                 else if (keep)
                 {
                     float sc = ScaleFactor;
-                    var want = new Size((int)Math.Round(css.Width * sc), (int)Math.Round(css.Height * sc));
-                    if (ClientSize != want) ClientSize = want;
+                    SetClientSize(new Size((int)Math.Round(css.Width * sc), (int)Math.Round(css.Height * sc)));
                 }
                 return;
             }
@@ -1188,7 +1263,8 @@ namespace Michiamp
             const int WM_MOVING = 0x0216;
             const int WM_EXITSIZEMOVE = 0x0232;
             const int WM_ENTERSIZEMOVE = 0x0231;
-            if (m.Msg == WM_ENTERSIZEMOVE) MeasureFrameInsets();
+            if (m.Msg == WM_ENTERSIZEMOVE) { _inSizeMove = true; MeasureFrameInsets(); }
+            if (m.Msg == WM_EXITSIZEMOVE) _inSizeMove = false;
             if (m.Msg == WM_MOVING && !_fullScreen && WindowState == FormWindowState.Normal && m.LParam != IntPtr.Zero)
             {
                 // Snapping: the visible window border sticks to the work area edges and corners
@@ -1286,7 +1362,7 @@ namespace Michiamp
             get
             {
                 // physical px per interface CSS px (monitor DPI × chosen size)
-                return _dpi / 96f * (float)_s.Zoom;
+                return _dpi / 96f * (_mini ? 1f : (float)_s.Zoom);   // the mini player keeps its size at any interface size
             }
         }
 
@@ -1317,7 +1393,7 @@ namespace Michiamp
             int ncw = Width - ClientSize.Width, nch = Height - ClientSize.Height;
             w = Math.Min(w, wa.Width - ncw);
             h = Math.Min(h, wa.Height - nch);
-            if (w != ClientSize.Width || h != ClientSize.Height) ClientSize = new Size(w, h);
+            SetClientSize(new Size(w, h));
             KeepOnScreen();
         }
 
@@ -1578,7 +1654,7 @@ namespace Michiamp
         {
             if (_env == null) return;
             if (_loginForm != null && !_loginForm.IsDisposed) { _loginForm.Activate(); return; }
-            float sc = ScaleFactor / (float)_s.Zoom;
+            float sc = DpiScale;
             var f = new Form();
             f.Text = Strings.Get(_s.ResolvedLanguage, "signIn");
             f.Icon = Icon;
@@ -1591,7 +1667,14 @@ namespace Michiamp
             wv.DefaultBackgroundColor = f.BackColor;
             f.Controls.Add(wv);
             _loginForm = f;
-            f.FormClosed += (s, e) => { _loginForm = null; try { if (Ytm != null) Ytm.Reload(); } catch { } };
+            bool signedIn = false;
+            f.FormClosed += (s, e) =>
+            {
+                _loginForm = null;
+                if (!signedIn) return;   // closed without signing in: nothing changed, the music keeps playing
+                // Signed in: reload YouTube Music with the new session, back on the same song and position
+                try { SaveSession(); if (Ytm != null) Ytm.Navigate(StartUrl()); } catch { }
+            };
             f.Show(this);
             try
             {
@@ -1604,7 +1687,7 @@ namespace Michiamp
                 {
                     // When Google returns to YouTube Music the session is saved: close.
                     Uri u;
-                    if (Uri.TryCreate(wv.CoreWebView2.Source, UriKind.Absolute, out u) && u.Host == "music.youtube.com") f.Close();
+                    if (Uri.TryCreate(wv.CoreWebView2.Source, UriKind.Absolute, out u) && u.Host == "music.youtube.com") { signedIn = true; f.Close(); }
                 };
                 wv.CoreWebView2.Navigate(LoginUrl);
             }

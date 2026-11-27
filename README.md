@@ -35,11 +35,12 @@ YouTube Music account (Premium works too: no ads).
 ## Features
 
 - **Compact player bar** with artwork, title, artist, album and year, progress and volume. Opens in about a second.
-- **System tray**: keeps playing when you close the window. Right-click the tray icon for a mini player with
-  controls and a draggable progress bar.
+- **System tray**: right-click the tray icon for a mini player with controls and a draggable progress bar. Optionally,
+  Michiamp keeps playing in the tray when you close the window (Settings).
 - **Mini player (Ctrl+M)**: a tiny bar you can place anywhere; works with *Always on top*.
 - **Snapping**: the window sticks to screen edges and corners, at any size; the window never gets so narrow that controls disappear, and while resizing it sticks to that minimum width and to the ideal height of each panel. It keeps the same size when moved between monitors with different scaling.
 - **Search** with filters (songs, videos, albums, artists, playlists) and album/artist/playlist pages inside the app.
+- **Library**: with an empty search box, your YouTube Music playlists, liked songs, albums and artists, plus your own uploads (songs, albums, artists) with a quick filter.
 - **Queue** and **local lists**: Winamp-style playlists saved on your PC (separate from your YouTube Music playlists).
 - **Lyrics** from YouTube Music.
 - **10-band equalizer** with presets, plus **L/R balance**.
@@ -105,10 +106,11 @@ part of Windows 11. You do not need to install .NET.
 | V | Audio / video |
 | F · Alt+Enter | Full screen |
 | Ctrl + M | Mini player |
+| Ctrl + A | Always on top |
+| Ctrl + O | Settings |
 | E / Shift + E | Next / previous visualizer effect |
 | T / Shift + T | Next / previous theme |
 | P · Ctrl + F · L · G | Queue · Search · Lyrics · Equalizer |
-| Z X C B | Previous · Play · Pause · Next (Winamp style) |
 | Ctrl + = / − / 0 | Interface size |
 | F5 | Reload YouTube Music |
 | Alt | Classic menu bar |
@@ -129,7 +131,7 @@ See [`src/web/themes`](src/web/themes) for more elaborate examples.
 cache are in `%LOCALAPPDATA%\Michiamp`. Nothing is sent anywhere except to YouTube Music itself.
 
 **Are local lists stored in my YouTube account?** No. They only live on your PC (`playlists.json`). Your YouTube Music
-playlists appear separately in Search with an empty search box.
+library appears separately, in Search with an empty search box.
 
 **Something stopped working.** YouTube sometimes changes its site. Try **Settings → Troubleshooting → Reload YouTube
 Music** (F5). If it still fails, press **Ctrl + Shift + F12** to save a diagnostics file to your Desktop and attach it

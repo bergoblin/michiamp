@@ -20,7 +20,7 @@ namespace Michiamp
         public int Balance = 0;
         public int MiniX = int.MinValue, MiniY = int.MinValue;   // mini player position
         public string Skin = "";             // "" | builtin:file.css | user:file.css
-        public bool CloseToTray = true;
+        public bool CloseToTray = false;
         public bool AlwaysOnTop = false;
         public bool TrayHintShown = false;
         public bool Resume = true;           // on startup, continue where playback left off
@@ -225,12 +225,30 @@ namespace Michiamp
         {
             try
             {
-                if (Directory.Exists(ThemesFolder)) return;
-                Directory.CreateDirectory(ThemesFolder);
                 string tpl = Path.Combine(AppContext.BaseDirectory, "web", "themes", "_template.css");
+                if (Directory.Exists(ThemesFolder))
+                {
+                    // Early versions created this template with Spanish comments. If the user never changed
+                    // it (same CSS once comments are removed), replace it with the current English template.
+                    string mine = Path.Combine(ThemesFolder, "my-theme.css");
+                    if (File.Exists(mine) && File.Exists(tpl))
+                    {
+                        string a = File.ReadAllText(mine), b = File.ReadAllText(tpl);
+                        if (a != b && CssWithoutComments(a) == CssWithoutComments(b)) File.WriteAllText(mine, b);
+                    }
+                    return;
+                }
+                Directory.CreateDirectory(ThemesFolder);
                 if (File.Exists(tpl)) File.Copy(tpl, Path.Combine(ThemesFolder, "my-theme.css"), false);
             }
             catch { }
+        }
+
+        /// <summary>CSS without comments or whitespace, to compare two theme files by what they actually do.</summary>
+        private static string CssWithoutComments(string css)
+        {
+            css = Regex.Replace(css, @"/\*.*?\*/", "", RegexOptions.Singleline);
+            return Regex.Replace(css, @"\s+", "");
         }
 
         // ---- Start with Windows (registry HKCU\...\Run) ----

@@ -7,7 +7,7 @@ Several interface icons (play, pause, previous, next, like, volume, mute, full s
 microphone/quote bubble style, open in browser, cloud) are SVG paths based on Google's Material Icons.
 
 - Source: https://github.com/google/material-design-icons
-- License: Apache License 2.0 — https://www.apache.org/licenses/LICENSE-2.0
+- License: Apache License 2.0 - https://www.apache.org/licenses/LICENSE-2.0
 - Some paths were simplified or modified for Michiamp.
 
 ## Microsoft WebView2 SDK
@@ -18,7 +18,7 @@ part of Windows and is not distributed with Michiamp).
 - License: see the license included in the NuGet package (BSD-style, redistribution of the SDK binaries allowed).
 
 ## .NET
-Michiamp is built on .NET (MIT License) — https://github.com/dotnet/runtime
+Michiamp is built on .NET (MIT License) - https://github.com/dotnet/runtime
 
 ## Trademarks
 YouTube and YouTube Music are trademarks of Google LLC. Michiamp is an independent, unofficial project and

@@ -209,6 +209,8 @@
     cc: "M19 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-8 7H9.5v-.5h-2v3h2V13H11v1a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1zm7 0h-1.5v-.5h-2v3h2V13H18v1a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1z",
     exit: "M5 16h3v3h2v-5H5zm3-8H5v2h5V5H8zm6 11h2v-3h3v-2h-5zm2-11V5h-2v5h5V8z",
     vol: "M4 9v6h4l5 4V5L8 9zm11.5-1.3v2.1a2.5 2.5 0 0 1 0 4.4v2.1a4.5 4.5 0 0 0 0-8.6z",
+    like: "M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6c-.4.4-.6.9-.6 1.4v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z",
+    likeO: "M9 21h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L14.2 1 7.6 7.6C7.2 8 7 8.5 7 9v10a2 2 0 0 0 2 2zM9 9l4.3-4.3L12 10h9v2l-3 7H9zM1 9h4v12H1z",
     mute: "M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"
   };
   // YouTube Music enforces Trusted Types: no innerHTML, everything is built with DOM APIs
@@ -251,6 +253,7 @@
     ]));
     c.appendChild(el("div", { cls: "mb-row mb-btns" }, [
       btn("prev", "prev"), btn("pp", "play", { cls: "mb-play", id: "mb-pp" }), btn("next", "next"),
+      btn("like", "likeO", { id: "mb-like" }),
       btn("mute", "vol", { id: "mb-mute" }),
       el("div", { cls: "mb-vol", id: "mb-vol" }, [el("div", { cls: "mb-track" }, [el("div", { cls: "mb-fill", id: "mb-vfill" })])]),
       el("span", { cls: "mb-grow" }), ccb, btn("exit", "exit")
@@ -317,6 +320,13 @@
     try { muted = !!(mp && mp.isMuted && mp.isMuted()); } catch (e) { }
     if (vol == null) vol = 100;
     if (!volDrag) c.querySelector("#mb-vfill").style.width = vol + "%";
+    // Like (only when YouTube Music shows it, i.e. signed in)
+    const lr = likeRenderer(), lk = c.querySelector("#mb-like");
+    const ls = lr ? (lr.getAttribute("like-status") || "INDIFFERENT") : null;
+    let signedIn = true;
+    try { if (window.ytcfg && ytcfg.get) signedIn = !!ytcfg.get("LOGGED_IN"); } catch (e) { }
+    lk.hidden = ls == null || !signedIn;
+    if (lk.dataset.st !== String(ls)) { lk.dataset.st = String(ls); lk.replaceChildren(ico(ls === "LIKE" ? "like" : "likeO")); lk.classList.toggle("mb-on", ls === "LIKE"); }
     const mb = c.querySelector("#mb-mute"), mk = muted || vol === 0 ? "mute" : "vol";
     if (mb.dataset.st !== mk) { mb.dataset.st = mk; mb.replaceChildren(ico(mk)); }
     const ccb = c.querySelector("#mb-ccb");
@@ -345,7 +355,8 @@
   document.addEventListener("wheel", e => {
     if (view !== "full" || !e.isTrusted) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    act("volBy", e.deltaY < 0 ? 2 : -2);
+    const d = e.deltaY || e.deltaX;   // with Shift, Windows sends horizontal scrolling
+    act("volBy", (d < 0 ? 1 : -1) * (e.shiftKey ? 5 : 2));
   }, { capture: true, passive: false });
 
   // ---- Captions (CC): read from the YouTube player and drawn on our own layer
@@ -455,7 +466,7 @@
     applyEq();
   }
 
-  // Log-scale spectrum (40 Hz – 16 kHz) or waveform, 0-255 as hex.
+  // Log-scale spectrum (40 Hz - 16 kHz) or waveform, 0-255 as hex.
   // Format: "V" + mode (b = bars, f = fine, w = wave) + data.
   const vizBuf = new Uint8Array(512);
   const hex2 = m => (m < 16 ? "0" : "") + m.toString(16);
@@ -520,6 +531,41 @@
     return localRepeat;
   }
 
+  // Year, artist page and album page of the song that is playing. They come from the song's data in the
+  // queue (works for uploads too), found by its id and remembered, so they do not come and go while the
+  // queue redraws. The links of the player bar are only a fallback.
+  const linkCache = new Map();
+  function songLinks(videoId) {
+    if (videoId && linkCache.has(videoId)) return linkCache.get(videoId);
+    let year = "", artistId = "", albumId = "";
+    const all = qa("ytmusic-player-queue ytmusic-player-queue-item");
+    const it = (videoId && all.find(x => { const d = itemData(x); return d && d.videoId === videoId; }))
+      || all.find(x => x.hasAttribute("selected"));
+    const d = it && itemData(it);
+    if (d && (!videoId || d.videoId === videoId)) {
+      for (const r of (d.longBylineText && d.longBylineText.runs) || []) {
+        const be = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
+        const id = (be && be.browseId) || "", type = findKey(be || {}, "pageType") || "";
+        if (id && !artistId && (/ARTIST|USER_CHANNEL/.test(type) || /^UC/.test(id))) artistId = id;
+        else if (id && !albumId && (/ALBUM/.test(type) || /^MPRE/.test(id))) albumId = id;
+        else if (!id && !year && /^(19|20)\d{2}$/.test((r.text || "").trim())) year = r.text.trim();
+      }
+    }
+    for (const a of qa("ytmusic-player-bar a[href]")) {
+      const h = a.getAttribute("href") || "";
+      let m = h.match(/(?:channel|browse)\/(UC[\w-]+)/);
+      if (m && !artistId) artistId = m[1];
+      m = h.match(/browse\/(MPRE[\w-]+)/);
+      if (m && !albumId) albumId = m[1];
+    }
+    const out = { year, artistId, albumId };
+    if (videoId && d && d.videoId === videoId) {   // the song's own data: final
+      if (linkCache.size > 300) linkCache.clear();
+      linkCache.set(videoId, out);
+    }
+    return out;
+  }
+
   function readAv() {
     const pl = q("ytmusic-player");
     const mode = pl ? (pl.getAttribute("playback-mode") || "") : "";
@@ -562,19 +608,7 @@
     const av = readAv();
     const shuffleBtn = bar && bar.querySelector(".shuffle");
     const ad = !!(mp && mp.classList && mp.classList.contains("ad-showing"));
-    let year = "";
-    for (const b of qa("ytmusic-player-bar .byline, ytmusic-player-bar .subtitle")) {
-      const m = (b.textContent || "").match(/(?:^|•\s*)((?:19|20)\d{2})\s*$/);
-      if (m) { year = m[1]; break; }
-    }
-    let artistId = "", albumId = "";
-    for (const a of qa("ytmusic-player-bar a[href]")) {
-      const h = a.getAttribute("href") || "";
-      let m = h.match(/channel\/(UC[\w-]+)/);
-      if (m && !artistId) artistId = m[1];
-      m = h.match(/browse\/(MPRE[\w-]+)/);
-      if (m && !albumId) albumId = m[1];
-    }
+    const { year, artistId, albumId } = songLinks(videoId);
     const likeEl = likeRenderer();
 
     return {
@@ -717,11 +751,18 @@
     if (b) b.click();
   }
 
+  // Song / video switch: one click on YouTube's own button (a second click would switch back).
+  // The result is kept for the diagnostics file (Ctrl+Shift+F12).
+  let avLog = [];
   function toggleAv() {
     const av = readAv();
-    if (!av.avail || !av.el) return;
+    if (!av.avail || !av.el) { avLog = [{ t: Date.now(), skip: "unavailable" }]; return; }
+    const want = !av.videoMode;
     const btns = av.el.querySelectorAll("button, tp-yt-paper-button, [role=button]");
-    if (btns.length >= 2) btns[av.videoMode ? 0 : 1].click();
+    if (btns.length < 2) { avLog = [{ t: Date.now(), skip: "no-buttons" }]; return; }
+    btns[want ? 1 : 0].click();
+    avLog = [{ t: Date.now(), from: av.mode, want: want ? "video" : "song" }];
+    setTimeout(() => { const now = readAv(); avLog.push({ t: Date.now(), after: now.mode, ok: now.videoMode === want }); }, 1500);
   }
 
   // ------------------------------------------------------------ Play queue
@@ -820,14 +861,14 @@
     return "SAPISIDHASH " + ts + "_" + hash;
   }
 
-  async function innertube(endpoint, body, auth) {
+  async function innertube(endpoint, body, auth, query) {
     const ctx = ytcfg.get("INNERTUBE_CONTEXT");
     const headers = { "Content-Type": "application/json" };
     if (auth) {
       const a = await authHeader();
       if (a) { headers.Authorization = a; headers["X-Origin"] = location.origin; headers["X-Goog-AuthUser"] = "0"; }
     }
-    const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false${query || ""}`, {
       method: "POST",
       credentials: auth ? "include" : "omit",
       headers,
@@ -912,19 +953,52 @@
     post("H" + JSON.stringify(out));
   }
 
-  async function library() {
-    const out = { items: [] };
+  // The user's library in YouTube Music: playlists, liked songs, albums, artists and uploads
+  const LIBRARY = {
+    playlists: "FEmusic_liked_playlists",
+    liked: "VLLM",                                   // the "Liked music" playlist
+    albums: "FEmusic_liked_albums",
+    artists: "FEmusic_library_corpus_track_artists",
+    uploads: "FEmusic_library_privately_owned_tracks",
+    uploadAlbums: "FEmusic_library_privately_owned_releases",
+    uploadArtists: "FEmusic_library_privately_owned_artists"
+  };
+  const libItems = res => {
+    const cards = collect(res, "musicTwoRowItemRenderer").map(twoRowItem).filter(x => x.title && (x.t || x.b));
+    return cards.length ? cards : collect(res, "musicResponsiveListItemRenderer").map(listItem).filter(x => x.title && (x.t || x.b) && !isShuffleRow(x));
+  };
+  // Token for the next page of a long list (two formats are in use)
+  function nextPage(res) {
+    const cmd = findKey(res, "continuationCommand");
+    if (cmd && cmd.token) return { body: { continuation: cmd.token } };
+    const ncd = findKey(res, "nextContinuationData");
+    if (ncd && ncd.continuation) { const c = encodeURIComponent(ncd.continuation); return { body: {}, query: `&ctoken=${c}&continuation=${c}&type=next` }; }
+    return null;
+  }
+  async function library(kind) {
+    if (!LIBRARY[kind]) kind = "playlists";
+    const out = { kind, items: [] };
     try {
-      const res = await innertube("browse", { browseId: "FEmusic_liked_playlists" }, true);
-      out.items = collect(res, "musicTwoRowItemRenderer").map(twoRowItem).filter(x => x.title && x.t);
-      if (!out.items.length) out.items = collect(res, "musicResponsiveListItemRenderer").map(listItem).filter(x => x.title && x.t);
+      let res = await innertube("browse", { browseId: LIBRARY[kind] }, true);
+      out.items = libItems(res);
+      // Long lists (e.g. whole albums uploaded from CDs) come in pages: show the first one at once, then the rest
+      const seen = new Set(out.items.map(x => (x.t && x.t.v) || x.b || x.title));
+      for (let page = 1, next = nextPage(res); next && page < 50; page++, next = nextPage(res)) {
+        post("Y" + JSON.stringify(Object.assign({ partial: true }, out)));
+        res = await innertube("browse", next.body, true, next.query);
+        const more = libItems(res).filter(x => { const k = (x.t && x.t.v) || x.b || x.title; if (seen.has(k)) return false; seen.add(k); return true; });
+        if (!more.length) break;
+        out.items = out.items.concat(more);
+      }
     } catch (e) {
-      out.error = String(e && e.message || e);
+      if (!out.items.length) out.error = String(e && e.message || e);
     }
     post("Y" + JSON.stringify(out));
   }
 
   // Album, artist or playlist page.
+  // YouTube's "Shuffle all" row: plays a whole list, has no song of its own and no page to open
+  const isShuffleRow = x => !!(x.t && !x.t.v && x.t.l && !x.b && !x.dur);
   async function browsePage(id) {
     const out = { id, header: null, sections: [] };
     try {
@@ -940,11 +1014,15 @@
           play: wpe && wpe.playlistId ? { l: wpe.playlistId } : (we && we.videoId ? { v: we.videoId, l: we.playlistId || "" } : null)
         };
       }
+      let shuffleAll = "";
       for (const sl of collect(res, "sectionListRenderer")) {
         for (const c of sl.contents || []) {
           const shelf = c.musicShelfRenderer || c.musicPlaylistShelfRenderer;
           if (shelf) {
-            const items = (shelf.contents || []).map(x => x.musicResponsiveListItemRenderer).filter(Boolean).map(listItem).filter(x => x.title && (x.t || x.b));
+            let items = (shelf.contents || []).map(x => x.musicResponsiveListItemRenderer).filter(Boolean).map(listItem).filter(x => x.title && (x.t || x.b));
+            // YouTube's own "Shuffle all" row: Michiamp's Play/Shuffle buttons replace it
+            const action = items.find(isShuffleRow);
+            if (action) { shuffleAll = shuffleAll || action.t.l; items = items.filter(x => x !== action); }
             if (items.length) out.sections.push({ title: runsText(shelf.title), items, more: findKey(shelf.bottomEndpoint || {}, "browseId") || "" });
           } else if (c.musicCarouselShelfRenderer) {
             const r = c.musicCarouselShelfRenderer;
@@ -955,11 +1033,11 @@
           }
         }
       }
-      // Album without a "play" button in its header: use the first song's list.
-      if (out.header && !out.header.play) {
-        const first = out.sections.length && out.sections[0].items.find(x => x.t && x.t.l);
-        if (first) out.header.play = { l: first.t.l };
-      }
+      // Page without a "play" button in its header: use the "Shuffle all" list or the first song's list
+      const first = out.sections.length && out.sections[0].items.find(x => x.t && x.t.l);
+      const play = shuffleAll ? { l: shuffleAll } : (first ? { l: first.t.l } : null);
+      if (!out.header && play) out.header = { title: "", sub: "", thumb: "", play };
+      else if (out.header && !out.header.play) out.header.play = play;
     } catch (e) {
       out.error = String(e && e.message || e);
     }
@@ -1049,14 +1127,15 @@
       const el = q(sel);
       if (!el) return null;
       let h = el.outerHTML.replace(/<img[^>]*>/g, "<img>").replace(/\s(src|srcset|href)="[^"]*"/g, "");
-      return h.length > max ? h.slice(0, max) + "…[recortado]" : h;
+      return h.length > max ? h.slice(0, max) + "…[cut]" : h;
     };
     const bar = q("ytmusic-player-bar"), pl = q("ytmusic-player"), v = video();
     const out = {
       url: location.pathname + location.search,
       visibility: document.visibilityState,
       state: (() => { try { return readState(); } catch (e) { return String(e); } })(),
-      audio: actx ? actx.state : "sin-grafo",
+      audio: actx ? actx.state : "no-graph",
+      avLog,
       media: v ? { paused: v.paused, readyState: v.readyState, time: v.currentTime, volume: v.volume, w: v.videoWidth } : null,
       barAttrs: bar ? Array.from(bar.attributes).map(a => a.name + "=" + a.value) : null,
       playerAttrs: pl ? Array.from(pl.attributes).map(a => a.name + "=" + a.value) : null,
@@ -1133,7 +1212,7 @@
         case "queue": sendQueue(); break;
         case "playIndex": playQueueIndex(arg); break;
         case "search": search(arg); break;
-        case "library": library(); break;
+        case "library": library(arg); break;
         case "play": playTarget(arg); break;
         case "lyrics": lyrics(arg); break;
         case "diag": diag(); break;

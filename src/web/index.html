@@ -36,11 +36,10 @@
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5z"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.2V21h3.8L17.8 10l-3.8-3.8zM20.7 7a1 1 0 0 0 0-1.4l-2.3-2.3a1 1 0 0 0-1.4 0l-1.8 1.8 3.8 3.8z"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z"/></symbol>
-  <symbol id="i-mini" viewBox="0 0 24 24"><path d="M3 5h18v14H3zm2 2v10h14V7zm6 5h7v4h-7z"/></symbol>
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M3 5h18v14H3zm2 4v8h14V9z"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54z"/></symbol>
   <symbol id="i-pc" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v8h14V7zM1 18h22v1.5a.5.5 0 0 1-.5.5h-21a.5.5 0 0 1-.5-.5z"/></symbol>
-  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A6 6 0 0 0 6 20h13a5 5 0 0 0 .35-9.96z"/></symbol>
+  <symbol id="i-library" viewBox="0 0 24 24"><path d="M20 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-2 5h-3v5.5a2.5 2.5 0 1 1-2.5-2.5c.57 0 1.08.19 1.5.51V5h4zM4 6H2v14a2 2 0 0 0 2 2h14v-2H4z"/></symbol>
   <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
 </svg>
 
@@ -287,6 +286,7 @@
       <button data-fs="prev" data-i18n-title="prev"><svg><use href="#i-prev"/></svg></button>
       <button data-fs="pp" class="fsPlay" data-i18n-title="playPause"><svg><use id="fsPlayUse" href="#i-play"/></svg></button>
       <button data-fs="next" data-i18n-title="next"><svg><use href="#i-next"/></svg></button>
+      <button data-fs="like" id="fsLike" data-i18n-title="like" hidden><svg><use id="fsLikeUse" href="#i-like-o"/></svg></button>
       <span class="fsVolWrap">
         <button data-fs="mute" data-i18n-title="mute"><svg><use id="fsVolUse" href="#i-vol"/></svg></button>
         <input id="fsVol" type="range" min="0" max="100" value="100" step="1">

@@ -48,7 +48,7 @@
     queue: { items: null },
     qTab: "queue",
     search: { query: "", filter: "", data: null, loading: false },
-    library: { data: null, loading: false },
+    library: { kind: store.get("libKind", "playlists"), upKind: store.get("libUpKind", "uploads"), filter: "", data: {}, loading: {} },
     nav: [],             // open pages (album, artist, playlist)
     lists: [],           // local lists
     openList: null,
@@ -58,7 +58,6 @@
     fsKind: "",
     ticker: store.get("ticker", false),
     instant: store.get("instant", true),
-    menuOpen: false,
     helpTab: "keys",
     fsPending: false,
     vizMode: store.get("vizMode", "off"),     // visualizer over the artwork: controlled by clicking it (off by default)
@@ -151,12 +150,12 @@
       subHtml = `<span class="adTag">AD</span>${esc(t("adHint"))}`;
     } else if (d && d.hasTrack) {
       tt = d.title || "-";
-      ss = [d.artist, d.album].filter(Boolean).join(" · ");
+      ss = [d.artist, d.album].filter(Boolean).join(" - ");
       if (d.resumed && (!st || !st.hasTrack) && !ss) ss = t("resumeHint");
       if (d.artist || d.album) {
         const a = d.artist ? `<span class="lnk" data-kind="artist" data-b="${esc(d.artistId || "")}" title="${esc(t("goArtist"))}">${esc(d.artist)}</span>` : "";
         const al = d.album ? `<span class="lnk" data-kind="album" data-b="${esc(d.albumId || "")}" title="${esc(t("goAlbum"))}">${esc(d.album)}</span>${d.year ? ` <span class="muted">(${esc(d.year)})</span>` : ""}` : "";
-        subHtml = [a, al].filter(Boolean).join(" · ");
+        subHtml = [a, al].filter(Boolean).join(" - ");
       }
     } else if (!st || !st.ready) {
       tt = t("loading");
@@ -193,6 +192,7 @@
     $("likeBtn").hidden = !(st && st.hasTrack && like != null && st.loggedIn !== false);
     $("likeUse").setAttribute("href", like === "LIKE" ? "#i-like" : "#i-like-o");
     $("likeBtn").classList.toggle("on", like === "LIKE");
+    renderFsInfo();
     $("addBtn").hidden = !(d && d.hasTrack && d.videoId);
 
     const v = curVol();
@@ -276,14 +276,20 @@
   function updatePip() {
     syncFsKind();
     const st = S.st;
-    const pip = !!(st && st.hasTrack && st.showVideo && !S.videoHidden && !S.menuOpen);
-    if (pip !== S.pip) { S.pip = pip; post("pip:" + (pip ? 1 : 0)); }
+    const pip = !!(st && st.hasTrack && st.showVideo && !S.videoHidden);
+    if (pip !== S.pip) { S.pip = pip; post("pip:" + (pip ? 1 : 0)); $("art").classList.toggle("pipOn", pip); }
   }
   function toggleAv() {
     const st = S.st;
     if (!st || !st.hasTrack) return;
     if (S.fs) S.avAt = performance.now();   // full screen follows the switch (video ↔ visualizer)
-    if (st.avAvail) post("cmd:av");
+    if (st.avAvail) {
+      // The button answers at once and keeps that look (up to 4 s) while YouTube loads the other version
+      post("cmd:av");
+      st.videoMode = !st.videoMode;
+      S.avHold = { want: st.videoMode, until: performance.now() + 4000 };
+      renderMeta();
+    }
     else if (st.showVideo || S.videoHidden) { S.videoHidden = !S.videoHidden; renderMeta(); }
   }
   // In full screen, show the visualizer when there is no video (audio mode, or a song without video),
@@ -315,6 +321,11 @@
 
   // Mini player: the window shrinks to a small bar that can be placed anywhere
   function toggleMini() { post("mini:" + (S.mini ? 0 : 1)); }
+  function toggleOnTop() {
+    const on = !(S.cfg && S.cfg.alwaysOnTop);
+    post("set:alwaysOnTop=" + (on ? 1 : 0));
+    toast(`${t("alwaysOnTop")}: ${t(on ? "stateOn" : "stateOff")}`);
+  }
   // Full screen visualizer controls
   $("fsCtl").addEventListener("click", e => {
     e.stopPropagation();
@@ -323,6 +334,7 @@
     const a = b.dataset.fs;
     if (a === "pp") playPause(); else if (a === "next") doNext(); else if (a === "prev") doPrev(); else if (a === "exit") post("fs:0");
     else if (a === "mute") toggleMute();
+    else if (a === "like") toggleLike();
     else if (a === "mode") toggleFxMenu();
   });
   $("fxMenu").addEventListener("click", e => {
@@ -334,12 +346,12 @@
   $("fsSeek").addEventListener("change", e => { S.fsSeeking = false; seekFrac(+e.target.value / 1000); });
   $("fsVol").addEventListener("input", e => { S.volDragging = true; setVol(+e.target.value, true); });
   $("fsVol").addEventListener("change", () => { S.volDragging = false; });
-  $("fsViz").addEventListener("wheel", e => { e.preventDefault(); setVol(curVol() + (e.deltaY < 0 ? 2 : -2), true); }, { passive: false });
+  $("fsViz").addEventListener("wheel", e => { e.preventDefault(); setVol(curVol() + wheelVol(e), true); }, { passive: false });
   $("peaksSel").addEventListener("change", e => { S.peaks = e.target.value; store.set("peaks", S.peaks); });
   $("miniRestore").onclick = toggleMini;
   $("bar").addEventListener("mousedown", e => {
     if (!S.mini || e.button !== 0) return;
-    if (e.target.closest("button, input, a, select, #art")) return;
+    if (e.target.closest("button, input, a, select, #titleBox")) return;   // the title is clicked for the marquee
     e.preventDefault();
     post("drag");
   });
@@ -371,8 +383,9 @@
   }
 
   function sendArt() {
-    const r = $("art").getBoundingClientRect();
-    post(`art:${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)}`);
+    const a = $("art"), r = a.getBoundingClientRect();
+    const rad = parseFloat(getComputedStyle(a).borderTopLeftRadius) || 0;   // the video gets the same corners as the artwork
+    post(`art:${r.left.toFixed(1)},${r.top.toFixed(1)},${r.width.toFixed(1)},${r.height.toFixed(1)},${rad.toFixed(1)}`);
   }
 
   // ============================================================ Visualizer
@@ -782,10 +795,21 @@
     if (!on) return;
     fsIdleLater();
     sizeFsCanvas();
-    const d = disp();
-    $("fsTitle").textContent = d && d.hasTrack ? d.title : "";
-    $("fsSub").textContent = d && d.hasTrack ? [d.artist, d.album].filter(Boolean).join(" · ") : "";
-    $("fsArt").src = d && d.art ? d.art : "img/michiamp.png";
+    renderFsInfo();
+  }
+  // Song shown in the full screen visualizer (also refreshed when the song changes while it is open)
+  function renderFsInfo() {
+    if (!(S.fs && S.fsKind === "viz")) return;
+    const d = disp(), has = !!(d && d.hasTrack);
+    $("fsTitle").textContent = has ? d.title : "";
+    const album = d && d.album ? d.album + (d.year ? ` (${d.year})` : "") : "";   // same as in the bar
+    $("fsSub").textContent = has ? [d.artist, album].filter(Boolean).join(" - ") : "";
+    const art = d && d.art ? d.art : "img/michiamp.png";
+    if ($("fsArt").getAttribute("src") !== art) $("fsArt").src = art;
+    const like = S.st && S.st.like;
+    $("fsLike").hidden = !(has && like != null && S.st.loggedIn !== false);
+    $("fsLikeUse").setAttribute("href", like === "LIKE" ? "#i-like" : "#i-like-o");
+    $("fsLike").classList.toggle("on", like === "LIKE");
   }
 
   // ============================================================ Modes / panels
@@ -807,7 +831,7 @@
     if (S.mode === "queue") { if (S.qTab === "queue" && !S.local) post("cmd:queue"); renderQueuePanel(); }
     if (S.mode === "search") {
       if (!S.nav.length) setTimeout(() => $("searchInput").focus(), 30);
-      if (!S.search.data && !S.library.data && !S.library.loading) { S.library.loading = true; post("cmd:library"); }
+      if (!S.search.data) loadLibrary();
       renderSearch();
     }
     if (S.mode === "eq") requestAnimationFrame(() => {
@@ -1095,8 +1119,9 @@
   function rowHtml(it, extra) {
     const k = addIdx(it, extra);
     const canAdd = it.t && it.t.v;
-    return `<li class="item" data-k="${k}">
-      <span class="n">${esc(it.n || "")}</span>${img(it.thumb || (extra && extra.pageThumb))}
+    const playing = !!(it.t && it.t.v && S.st && it.t.v === S.st.videoId);
+    return `<li class="item${playing ? " playing" : ""}" data-k="${k}">
+      <span class="n"><span class="num">${esc(it.n || "")}</span>${svg("i-play")}${svg("i-vol")}</span>${img(it.thumb || (extra && extra.pageThumb))}
       <span class="tx"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.sub)}</div></span>
       <span class="acts">${canAdd ? `<button class="act" data-a="add" title="${esc(t("addToList"))}">${svg("i-add")}</button>` : ""}<span class="d">${esc(it.dur || "")}</span></span></li>`;
   }
@@ -1104,12 +1129,25 @@
     const k = addIdx(it);
     return `<div class="card" data-k="${k}">${img(it.thumb)}<div class="t">${esc(it.title)}</div><div class="s">${esc(it.sub)}</div></div>`;
   }
+  // Numbers only when the items have them (album, playlist); thumbnails only when they differ (not on album pages)
+  function listClass(items) {
+    const thumbs = new Set(items.map(it => it.thumb || ""));
+    return "list" + (items.some(it => it.n) ? "" : " noNum") + (thumbs.size === 1 && items.length > 1 ? " noThumb" : "");
+  }
+  // Highlight the song that is playing in the lists on screen (without rebuilding them)
+  function markPlaying() {
+    const v = S.st && S.st.videoId;
+    document.querySelectorAll("#searchResults .item[data-k]").forEach(li => {
+      const it = resultIndex[+li.dataset.k];
+      li.classList.toggle("playing", !!(it && it.t && it.t.v && it.t.v === v));
+    });
+  }
   function sectionsHtml(secs, pageThumb, pageArtist) {
     return secs.map(s => {
       const head = s.title ? `<div class="secTitle">${esc(s.title)}</div>` : "";
       if (s.cards) return head + `<div class="cards">${s.items.map(cardHtml).join("")}</div>`;
       const more = s.more ? `<button class="link moreLink" data-more="${esc(s.more)}">${esc(t("seeAll"))}</button>` : "";
-      return head + `<ol class="list">${s.items.map(it => rowHtml(it, { pageThumb, pageArtist })).join("")}</ol>` + more;
+      return head + `<ol class="${listClass(s.items)}">${s.items.map(it => rowHtml(it, { pageThumb, pageArtist })).join("")}</ol>` + more;
     }).join("");
   }
 
@@ -1133,44 +1171,140 @@
       box.innerHTML = secs.length ? sectionsHtml(secs) : `<div class="state">${esc(t("noResults"))}</div>`;
       return;
     }
+    renderLibrary(box);
+  }
+
+  // ---- Library (empty search box): playlists, liked songs, albums, artists and uploads
+  const LIB_KINDS = ["playlists", "liked", "albums", "artists", "uploads"];
+  const UPLOAD_KINDS = ["uploads", "uploadAlbums", "uploadArtists"];   // uploads: songs, albums, artists
+  const LIB_KEYS = { playlists: "libPlaylists", liked: "libLiked", albums: "libAlbums", artists: "libArtists", uploads: "libUploads",
+                     uploadSongs: "libSongs", uploadAlbums: "libAlbums", uploadArtists: "libArtists" };
+  const LIB_MAX_AGE = 5 * 60 * 1000;   // the library is fetched again after 5 minutes (new playlists, likes...)
+  const isUpload = k => UPLOAD_KINDS.indexOf(k) >= 0;
+  const chip = (k, on, label) => `<button class="chip${on ? " on" : ""}" data-lib="${k}">${esc(t(label))}</button>`;
+
+  let libShown = "";   // kind and language of the library header on screen
+  function renderLibrary(box) {
     const lib = S.library;
-    let html = `<div class="secTitle withIcon">${svg("i-cloud")}${esc(t("library"))}</div>`;
-    if (S.st && S.st.loggedIn === false) html += `<div class="state">${esc(t("libraryLogin"))}</div>`;
-    else if (lib.loading && !lib.data) html += `<div class="state">${esc(t("loadingShort"))}</div>`;
-    else if (lib.data && lib.data.items && lib.data.items.length) html += `<div class="cards">${lib.data.items.map(cardHtml).join("")}</div>`;
-    else if (lib.data) html += `<div class="state">${esc(t("libraryEmpty"))}</div>`;
-    box.innerHTML = html;
+    // The header (chips and filter box) is only rebuilt when the kind changes, so typing in the filter keeps focus
+    const key = lib.kind + "|" + i18n.lang;
+    if (libShown !== key || !$("libList")) {
+      let html = `<div class="secTitle withIcon">${svg("i-library")}${esc(t("library"))}</div>`;
+      html += `<div class="chips libChips">${LIB_KINDS.map(k => chip(k === "uploads" ? lib.upKind : k, k === "uploads" ? isUpload(lib.kind) : k === lib.kind, LIB_KEYS[k])).join("")}</div>`;
+      if (isUpload(lib.kind)) {
+        html += `<div class="chips libChips sub">${UPLOAD_KINDS.map(k => chip(k, k === lib.kind, LIB_KEYS[k === "uploads" ? "uploadSongs" : k])).join("")}</div>`;
+      }
+      html += `<input id="libFilter" class="libFilter" type="search" spellcheck="false" placeholder="${esc(t("libFilter"))}" value="${esc(lib.filter)}">`;
+      html += `<div id="libList"></div>`;
+      box.innerHTML = html;
+      libShown = key;
+      $("libFilter").addEventListener("input", e => { lib.filter = e.target.value; renderLibraryList(); });
+    }
+    renderLibraryList();
+  }
+  // Items of the current kind, filtered by the text in the filter box (ignores case and accents)
+  function renderLibraryList() {
+    const lib = S.library, data = lib.data[lib.kind], list = $("libList");
+    if (!list) return;
+    resultIndex = [];
+    if (S.st && S.st.loggedIn === false) { list.innerHTML = `<div class="state">${esc(t("libraryLogin"))}</div>`; return; }
+    if (!data) { list.innerHTML = `<div class="state">${esc(t("loadingShort"))}</div>`; return; }
+    if (data.error) { list.innerHTML = `<div class="state">${esc(t("pageError"))}</div>`; return; }
+    const norm = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const f = norm(lib.filter).trim();
+    const items = (data.items || []).filter(it => !f || norm(it.title + " " + it.sub).indexOf(f) >= 0);
+    if (!items.length) {
+      list.innerHTML = `<div class="state">${esc(t(f ? "noResults" : (isUpload(lib.kind) ? "libraryNoUploads" : "libraryEmpty")))}</div>`;
+      return;
+    }
+    // Every tab uses the same list layout (songs, albums, artists, playlists)
+    list.innerHTML = `<ol class="${listClass(items)}">${items.map(it => rowHtml(it)).join("")}</ol>`
+      + (lib.loading[lib.kind] ? `<div class="state">${esc(t("loadingShort"))}</div>` : "");
+  }
+  function loadLibrary() {
+    const lib = S.library, have = lib.data[lib.kind];
+    if (lib.loading[lib.kind] || (have && !have.error && Date.now() - have.at < LIB_MAX_AGE)) return;
+    lib.loading[lib.kind] = true;
+    post("cmd:library|" + lib.kind);
+  }
+  function showLibrary(kind) {
+    S.library.kind = kind; store.set("libKind", kind);
+    if (isUpload(kind)) { S.library.upKind = kind; store.set("libUpKind", kind); }
+    S.library.filter = "";
+    clearSearch();
+  }
+  // Empty search box = library. Every way of clearing it (deleting, the ✕, Esc) ends here,
+  // so a search that is still loading can never stay on screen.
+  function clearSearch() {
+    clearTimeout(instantTimer);
+    S.nav = []; S.search.query = ""; S.search.data = null; S.search.loading = false;
+    $("searchInput").value = "";
+    renderSearch();
+    loadLibrary();
   }
 
   function renderPage(pg) {
     const box = $("searchResults");
-    if (pg.loading) { box.innerHTML = `<div class="state">${esc(t("loadingShort"))}</div>`; return; }
+    if (pg.loading) {
+      // While YouTube answers, show at once what was clicked (name and picture)
+      const head = pg.title ? `<div class="bHead">${img(pg.thumb)}<div class="bt"><div class="bTitle">${esc(pg.title)}</div></div></div>` : "";
+      box.innerHTML = crumbsHtml() + head + `<div class="state">${esc(t("loadingShort"))}</div>`;
+      return;
+    }
     const d = pg.data;
-    if (!d || d.error) { box.innerHTML = `<div class="state">${esc(t("pageError"))}</div>`; return; }
+    if (!d || d.error) { box.innerHTML = crumbsHtml() + `<div class="state">${esc(t("pageError"))}</div>`; return; }
     const h = d.header;
     const tracks = (d.sections || []).filter(s => !s.cards).reduce((a, s) => a.concat(s.items), []).filter(x => x.t && x.t.v);
-    let html = "";
+    let html = crumbsHtml();
     if (h) {
-      html += `<div class="bHead">${img(h.thumb)}<div class="bt"><div class="bTitle">${esc(h.title)}</div><div class="bSub">${esc(h.sub)}</div>
-        <div class="bBtns">
+      const btns = `<div class="bBtns">
           ${h.play ? `<button class="btn" data-a="pagePlay">${svg("i-play")}${esc(t("play"))}</button>
           <button class="btn ghost" data-a="pageShuffle">${svg("i-shuffle")}${esc(t("shuffleBtn"))}</button>` : ""}
           ${tracks.length ? `<button class="btn ghost" data-a="pageSave">${svg("i-add")}${esc(t("saveToLists"))}</button>` : ""}
-        </div></div></div>`;
+        </div>`;
+      // Pages without a header from YouTube (some upload pages) only get the buttons
+      const title = h.title || pg.title;
+      html += title ? `<div class="bHead">${img(h.thumb || pg.thumb)}<div class="bt"><div class="bTitle">${esc(title)}</div><div class="bSub">${esc(h.sub)}</div>${btns}</div></div>`
+        : `<div class="bHead plain">${btns}</div>`;
     }
     html += sectionsHtml(d.sections || [], h && h.thumb, h && h.sub);
     box.innerHTML = html || `<div class="state">${esc(t("noResults"))}</div>`;
     pg.tracks = tracks;
+    // Opened from the song that is playing: bring that song into view
+    if (pg.fromPlayer && !pg.shown) { pg.shown = true; const cur = box.querySelector(".item.playing"); if (cur) cur.scrollIntoView({ block: "center" }); }
   }
 
-  function openPage(id) {
+  // Where you are: search or library section, then each page opened (click a step to go back to it)
+  function crumbsHtml() {
+    const lib = S.library;
+    const root = S.nav[0] && S.nav[0].fromPlayer ? `${svg("i-note")}<span>${esc(t("nowPlaying"))}</span>`
+      : S.search.query
+      ? `${svg("i-search")}<span>${esc(S.search.query)}</span>`
+      : `${svg("i-library")}<span>${esc(t(LIB_KEYS[lib.kind === "uploads" ? "uploadSongs" : lib.kind]))}${isUpload(lib.kind) ? " · " + esc(t("libUploads")) : ""}</span>`;
+    const steps = [`<button class="crumb" data-crumb="0">${root}</button>`];
+    S.nav.forEach((pg, i) => {
+      const name = (pg.data && pg.data.header && pg.data.header.title) || pg.title || "…";
+      steps.push(i === S.nav.length - 1 ? `<span class="crumb cur">${esc(name)}</span>` : `<button class="crumb" data-crumb="${i + 1}">${esc(name)}</button>`);
+    });
+    return `<nav class="crumbs">${steps.join(`<span class="sep">›</span>`)}</nav>`;
+  }
+  function openPage(id, title, thumb) {
     if (!id) return;
     if (/^(PL|RD|OLAK|LM$)/.test(id)) id = "VL" + id;
-    const pg = { id, loading: true, data: null };
+    // title, thumb: what was clicked (used when the page does not bring its own); scroll: where to come back to
+    const pg = { id, title: title || "", thumb: thumb || "", loading: true, data: null, scroll: $("panel").scrollTop };
     S.nav.push(pg);
     renderSearch();
     $("panel").scrollTop = 0;
     post("cmd:browse|" + id);
+  }
+  // Back to an earlier step (0 = the search results or the library), at the scroll position it had
+  function goBack(level) {
+    if (!S.nav.length) return;
+    if (level == null) level = S.nav.length - 1;
+    const left = S.nav.splice(level);
+    renderSearch();
+    if (left.length) $("panel").scrollTop = left[0].scroll || 0;
   }
 
   function activateResult(it) {
@@ -1178,11 +1312,15 @@
     // Albums, artists and playlists open their page (to pick a song); only songs and videos play directly.
     // (Album rows also carry a "play" endpoint for their first track, so the page id takes priority.)
     const b = it.b || (it.t && it.t.b) || "";
-    if (b) openPage(b);
+    if (b) openPage(b, it.title, it.thumb);
     else if (it.t && (it.t.v || it.t.l)) playTarget(it.t, it.title);
   }
 
   $("searchResults").addEventListener("click", e => {
+    const cr = e.target.closest("[data-crumb]");
+    if (cr) { goBack(+cr.dataset.crumb); return; }
+    const lk = e.target.closest("button[data-lib]");
+    if (lk) { showLibrary(lk.dataset.lib); return; }
     const more = e.target.closest("[data-more]");
     if (more) { openPage(more.dataset.more); return; }
     const a = e.target.closest("[data-a]");
@@ -1214,7 +1352,7 @@
 
   function runSearch() {
     const sr = S.search;
-    if (!sr.query) { sr.data = null; renderSearch(); return; }
+    if (!sr.query) { clearSearch(); return; }
     sr.loading = true; sr.data = null;
     renderSearch();
     post("cmd:search|" + JSON.stringify({ q: sr.query, f: sr.filter }));
@@ -1229,7 +1367,7 @@
   let instantTimer = 0;
   $("searchInput").addEventListener("input", e => {
     const v = e.target.value.trim();
-    if (!v && (S.search.data || S.search.query)) { S.search.data = null; S.search.query = ""; S.nav = []; renderSearch(); return; }
+    if (!v) { clearSearch(); return; }
     // search as you type: waits until typing stops (does not flood the connection)
     clearTimeout(instantTimer);
     if (S.instant && v.length >= 2) instantTimer = setTimeout(() => {
@@ -1237,7 +1375,18 @@
       S.nav = []; S.search.query = v; runSearch();
     }, 420);
   });
-  $("backBtn").onclick = () => { S.nav.pop(); renderSearch(); };
+  $("backBtn").onclick = () => goBack();
+  // Rows of cards (albums, playlists) scroll sideways with the normal mouse wheel
+  $("searchResults").addEventListener("wheel", e => {
+    const row = e.target.closest(".cards");
+    if (!row || !e.deltaY || row.scrollWidth <= row.clientWidth) return;
+    const atEnd = e.deltaY > 0 ? row.scrollLeft + row.clientWidth >= row.scrollWidth - 1 : row.scrollLeft <= 0;
+    if (atEnd) return;   // at the end of the row the page scrolls as usual
+    e.preventDefault();
+    row.scrollLeft += e.deltaY;
+  }, { passive: false });
+  // The mouse "back" side button also goes back in the search pages
+  $("panel").addEventListener("mouseup", e => { if (e.button === 3 && S.mode === "search" && S.nav.length) { e.preventDefault(); goBack(); } });
   $("exploreBtn").onclick = openYtm;
 
 
@@ -1359,13 +1508,13 @@
     if (!id) link.removeAttribute("href");
     else if (id.indexOf("builtin:") === 0) link.href = "themes/" + encodeURIComponent(id.slice(8));
     else if (id.indexOf("user:") === 0) link.href = "https://themes.michiamp.local/" + encodeURIComponent(id.slice(5)) + "?v=" + Date.now();
-    setTimeout(() => { fitCtrl(); drawCurve(); updateMarquee(); sendColors(); }, 200);
+    setTimeout(() => { fitCtrl(); drawCurve(); updateMarquee(); sendColors(); sendArt(); }, 200);
   }
 
   const KEYS = [
     ["@spaceKey", "kPlay"], ["← →", "kSeek"], ["Shift + ← →", "kTrack"], ["↑ ↓", "kVol"], ["Shift + ↑ ↓", "kVol5"], ["M", "kMute"],
     ["S", "kShuffle"], ["R", "kRepeat"], ["V", "kVideo"], ["F · Alt + Enter", "kFull"], ["P", "kQueue"], ["Ctrl+F · /", "kSearch"], ["Alt", "kMenu"], ["F1", "kHelp"],
-    ["L", "kLyrics"], ["G", "kEq"], ["Ctrl + M", "kMini"], ["E · Shift + E", "kEffect"], ["T · Shift + T", "kTheme"], ["F5", "kReload"], ["Ctrl + = / − / 0", "kZoom"], ["Z X C B", "kWinamp"], ["Esc", "kEsc"]
+    ["L", "kLyrics"], ["G", "kEq"], ["Ctrl + M", "kMini"], ["Ctrl + A", "alwaysOnTop"], ["E · Shift + E", "kEffect"], ["T · Shift + T", "kTheme"], ["F5", "kReload"], ["Ctrl + = / − / 0", "kZoom"], ["Ctrl + O", "kSettings"], ["Esc", "kEsc"]
   ];
   function renderKeys() { $("keysTable").innerHTML = KEYS.map(([k, d]) => `<kbd>${esc(k[0] === "@" ? t(k.slice(1)) : k)}</kbd><span>${esc(t(d))}</span>`).join(""); }
 
@@ -1411,11 +1560,17 @@
   function onState(st) {
     const prevId = S.st && S.st.videoId;
     const wasReady = S.st && S.st.ready;
+    if (S.st && S.st.loggedIn !== st.loggedIn) S.library.data = {};   // signed in or out: the library changes
+    if (S.avHold) {   // song / video switch in progress (see toggleAv)
+      if (performance.now() > S.avHold.until || st.videoMode === S.avHold.want) S.avHold = null;
+      else st.videoMode = S.avHold.want;
+    }
     S.st = st; S.stAt = performance.now();
     if (typeof st.vol === "number" && performance.now() - S.volAt > 1500) S.vol = st.vol;
     if (st.hasTrack) S.prev = null;
     if (st.videoId !== prevId) {
       S.videoHidden = false;
+      if (S.mode === "search") markPlaying();
       if (S.mode === "lyrics") ensureLyrics();
       if (S.mode === "queue" && !S.local) post("cmd:queue");
     }
@@ -1486,7 +1641,14 @@
         case "L": if (d.videoId === S.lyrics.id) { S.lyrics.loading = false; S.lyrics.data = d; if (S.mode === "lyrics") renderLyrics(); } break;
         case "Q": S.queue.items = d; if (S.mode === "queue" && !S.local) renderQueue(); break;
         case "H": if (d.query === S.search.query && (d.filter || "") === S.search.filter) { S.search.loading = false; S.search.data = d; if (S.mode === "search") renderSearch(); } break;
-        case "Y": S.library.loading = false; S.library.data = d; if (S.mode === "search") renderSearch(); break;
+        case "Y": {
+          const k = d.kind || "playlists";
+          S.library.loading[k] = !!d.partial;   // big libraries arrive in parts
+          d.at = Date.now();
+          S.library.data[k] = d;
+          if (S.mode === "search" && !S.search.data && !S.nav.length) renderSearch();
+          break;
+        }
         case "G": { const pg = S.nav.find(p => p.id === d.id && p.loading); if (pg) { pg.loading = false; pg.data = d; if (S.mode === "search") renderSearch(); } break; }
         case "U": onQueueData(d); break;
         case "K": handleKey({ key: d.k, v: +d.v || 0, shiftKey: !!d.s, altKey: !!d.a, ctrlKey: !!d.c, preventDefault() { } }); break;
@@ -1537,6 +1699,12 @@
     post("cmd:vol|" + v);
     if (showToast) toast(`${t("tVol")} ${v}%`);
     renderMeta();
+  }
+  // Mouse wheel volume step: 2 % per notch (a bit more than the arrow keys, so it does not take many turns), Shift: 5 %.
+  // With Shift held, Windows turns the wheel into horizontal scrolling, so deltaX is used too.
+  function wheelVol(e) {
+    const d = e.deltaY || e.deltaX;
+    return (d < 0 ? 1 : -1) * (e.shiftKey ? 5 : 2);
   }
   function curVol() {
     if (S.vol != null) return S.vol;
@@ -1612,7 +1780,8 @@
     const l = e.target.closest(".lnk");
     if (!l) return;
     if (S.mode !== "search") setMode("search");
-    if (l.dataset.b) { S.nav = []; openPage(l.dataset.b); }
+    // Artist or album of the song that is playing: straight to its page
+    if (l.dataset.b) { S.nav = []; openPage(l.dataset.b, l.textContent); S.nav[0].fromPlayer = true; renderSearch(); }
     else {
       S.nav = [];
       S.search.query = l.textContent; S.search.filter = l.dataset.kind === "album" ? "albums" : "artists";
@@ -1645,7 +1814,7 @@
   $("bar").addEventListener("wheel", e => {
     e.preventDefault();
     if (e.ctrlKey) { setZoomStep(e.deltaY < 0 ? 1 : -1); return; }
-    setVol(curVol() + (e.deltaY < 0 ? 2 : -2), true);
+    setVol(curVol() + wheelVol(e), true);
   }, { passive: false });
 
   // Equalizer
@@ -1730,11 +1899,17 @@
   document.addEventListener("visibilitychange", updateViz);
 
   // ============================================================ Menu bar (Alt)
-  // While the menu is open the video thumbnail is hidden so it does not cover it.
-  function showMenubar() { if (S.mini) return; $("menubar").hidden = false; S.menuOpen = true; updatePip(); }
+  // The menu bar takes its own space above the controls: the window grows by its height while it is shown
+  function menubarSpace(on) {
+    if (document.body.classList.contains("menuOn") === on) return;
+    document.body.classList.toggle("menuOn", on);
+    post("barh:" + Math.round($("bar").getBoundingClientRect().height));
+    requestAnimationFrame(sendArt);
+  }
+  function showMenubar() { if (S.mini || S.fs) return; $("menubar").hidden = false; menubarSpace(true); }
   function hideMenubar() {
     $("menubar").hidden = true; document.querySelectorAll(".mb").forEach(b => b.classList.remove("on"));
-    if (S.menuOpen) { S.menuOpen = false; updatePip(); }
+    menubarSpace(false);
   }
   function toggleMenubar() { if ($("menubar").hidden) showMenubar(); else hideMenubar(); }
 
@@ -1746,7 +1921,7 @@
     const c = b => (b ? "c" : "");
     switch (which) {
       case "file": return [
-        { id: "settings", label: t("settings").split(" (")[0] }, { flags: "s" },
+        { id: "settings", label: t("settings").split(" (")[0] + "  (Ctrl+O)" }, { flags: "s" },
         S.st && S.st.loggedIn ? { id: "logout", label: t("signOut") } : { id: "login", label: t("login") }, { flags: "s" },
         { id: "quit", label: t("quit") }];
       case "view": return [
@@ -1758,7 +1933,7 @@
         { id: "mini", label: t("miniPlayer") + "  (Ctrl+M)", flags: c(S.mini) },
         { label: t("size") }, ...ZOOMS.map(v => ({ level: 1, id: "zoom:" + v, label: Math.round(v * 100) + " %", flags: c(v === z) })),
         { id: "fs", label: t("fullscreen"), flags: has ? "" : "d" },
-        { id: "top", label: t("alwaysOnTop"), flags: c(S.cfg && S.cfg.alwaysOnTop) }];
+        { id: "top", label: t("alwaysOnTop") + "  (Ctrl+A)", flags: c(S.cfg && S.cfg.alwaysOnTop) }];
       case "play": return [
         { id: "pp", label: t("playPause"), flags: has ? "" : "d" }, { id: "prev", label: t("prev") }, { id: "next", label: t("next") }, { flags: "s" },
         { id: "shuffle", label: t("shuffle"), flags: c(S.local ? S.localOpts.shuffle : st && st.shuffle) },
@@ -1791,7 +1966,7 @@
       case "compact": if (S.mode !== "compact") setMode(S.mode); break;
       case "queue": case "search": case "lyrics": case "eq": if (S.mode !== id) setMode(id); break;
       case "fs": toggleFs(); break;
-      case "top": post("set:alwaysOnTop=" + (S.cfg && S.cfg.alwaysOnTop ? 0 : 1)); break;
+      case "top": toggleOnTop(); break;
       case "pp": playPause(); break;
       case "prev": doPrev(); break;
       case "next": doNext(); break;
@@ -1850,21 +2025,25 @@
       if (S.fxOpen) { toggleFxMenu(false); return; }
       if (!$("menubar").hidden) { hideMenubar(); return; }
       if (S.fs) post("fs:0");
-      else if (S.mode === "search" && S.nav.length) { S.nav.pop(); renderSearch(); }
+      else if (S.mode === "search" && S.nav.length) goBack();
       else if (S.mode !== "compact") setMode(S.mode);
       return;
     }
     if (e.altKey && k === "Enter") { e.preventDefault(); toggleFs(); return; }   // like Windows Media Player
+    if (S.mode === "search" && S.nav.length && ((e.altKey && k === "ArrowLeft") || k === "Backspace")) { e.preventDefault(); goBack(); return; }
     if (k === "__pp") { playPause(); return; }            // full screen controls
     if (k === "__next") { doNext(); return; }
     if (k === "__prev") { doPrev(); return; }
     if (k === "__mute") { toggleMute(); return; }
+    if (k === "__like") { toggleLike(); return; }
     if (k === "__vol") { setVol(e.v, true); return; }
     if (k === "__volBy") { setVol(curVol() + e.v, true); return; }
     if (k === "F1") { e.preventDefault(); openHelp("keys"); return; }
     if (k === "F5") { e.preventDefault(); post("reload"); toast(t("reloading")); return; }
     if (e.ctrlKey && e.shiftKey && k === "F12") { e.preventDefault(); post("cmd:diag"); return; }   // diagnostics (hidden shortcut)
     if (e.ctrlKey && low === "m") { e.preventDefault(); toggleMini(); return; }
+    if (e.ctrlKey && low === "a") { e.preventDefault(); toggleOnTop(); return; }   // like Winamp
+    if (e.ctrlKey && low === "o") { e.preventDefault(); setMode("settings"); return; }   // settings (again: back to the bar)
     if (e.ctrlKey && low === "f") { e.preventDefault(); if (S.mode !== "search") setMode("search"); else $("searchInput").focus(); return; }
     if (e.ctrlKey && (k === "=" || k === "+")) { e.preventDefault(); setZoomStep(1); return; }
     if (e.ctrlKey && k === "-") { e.preventDefault(); setZoomStep(-1); return; }
@@ -1892,10 +2071,6 @@
       case "t": cycleSkin(e.shiftKey ? -1 : 1); break;
       case "l": setMode("lyrics"); break;
       case "g": setMode("eq"); break;
-      case "z": doPrev(); break;
-      case "x": if (!(S.st && S.st.playing)) playPause(); break;
-      case "c": if (S.st && S.st.playing) playPause(); break;
-      case "b": doNext(); break;
     }
   }
   let altAlone = false;
@@ -1905,7 +2080,10 @@
     const tag = (e.target.tagName || "").toLowerCase();
     const typing = tag === "select" || (tag === "input" && e.target.type !== "range" && e.target.type !== "checkbox");
     if (typing && e.key !== "Escape" && e.key !== "F5" && e.key !== "F12") return;   // F5 and diagnostics work even while typing
-    if (typing && e.key === "Escape" && e.target.id === "searchInput" && e.target.value) { e.target.value = ""; return; }
+    if (typing && e.key === "Escape" && e.target.value) {   // Esc first empties the search or filter box
+      if (e.target.id === "searchInput") { clearSearch(); return; }
+      if (e.target.id === "libFilter") { e.target.value = ""; S.library.filter = ""; renderLibraryList(); return; }
+    }
     handleKey(e);
   });
   document.addEventListener("keyup", e => {

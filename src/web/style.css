@@ -19,6 +19,7 @@
   --viz-b: #9b8cff;
   --viz-c: #f080c8;
   --bar-h: 124px;
+  --mb-h: 0px;            /* menu bar (Alt) height: the bar grows by this much while it is shown */
 }
 @media (prefers-color-scheme: light) {
   :root {
@@ -53,10 +54,11 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 /* ================= Bar ================= */
 #bar {
   position: relative;
-  height: var(--bar-h);
+  height: calc(var(--bar-h) + var(--mb-h));
   display: flex;
   gap: 12px;
   padding: 12px;
+  padding-top: calc(12px + var(--mb-h));
   border-bottom: 1px solid var(--line);
 }
 #art {
@@ -72,13 +74,13 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 #art .ph { width: 40px; height: 40px; color: var(--fg2); }
 #artImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .2s; }
 #artImg.on { opacity: 1; }
-#viz { position: absolute; left: 0; bottom: 0; width: 100%; height: 34%; pointer-events: none; }
+#viz { position: absolute; left: 0; bottom: 0; width: 100%; height: 40%; cursor: pointer; pointer-events: auto; }
 
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
 #top { display: flex; gap: 8px; align-items: flex-start; }
 #meta { flex: 1; min-width: 0; }
 #titleBox {
-  font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden;
+  position: relative; cursor: pointer; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden;
   color: var(--lcd-fg); background: var(--lcd-bg); font-family: var(--font-lcd);
 }
 #title { display: inline-block; }
@@ -134,14 +136,14 @@ input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit
 
 
 
-#titleBox { position: relative; }
 #toast {
   position: absolute; inset: 0; background: var(--toast-bg, var(--bg)); color: var(--lcd-fg);
   font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
 /* ================= Lower panel ================= */
-#panel { height: calc(100% - var(--bar-h)); overflow: auto; }
+#panel { height: calc(100% - var(--bar-h) - var(--mb-h)); overflow: auto; }
+body.menuOn { --mb-h: 28px; }   /* the menu bar takes its own space instead of covering the controls */
 #panel::-webkit-scrollbar { width: 8px; }
 #panel::-webkit-scrollbar-thumb { background: var(--bg3); border-radius: 4px; }
 .pane { padding: 10px 16px 18px; }
@@ -151,7 +153,7 @@ h4 { margin: 14px 0 2px; font-size: 11px; text-transform: uppercase; letter-spac
 /* Lists (queue and search) */
 .list { list-style: none; margin: 0; padding: 0; }
 .item {
-  display: grid; grid-template-columns: 22px 40px 1fr auto; gap: 10px; align-items: center;
+  position: relative; display: grid; grid-template-columns: 22px 40px 1fr auto; gap: 10px; align-items: center;
   padding: 5px 6px; border-radius: 6px; cursor: pointer;
 }
 .item:hover { background: var(--bg2); }
@@ -162,13 +164,12 @@ h4 { margin: 14px 0 2px; font-size: 11px; text-transform: uppercase; letter-spac
 .item .tx { min-width: 0; }
 .item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg2); font-size: 12px; }
-.item .d { color: var(--fg2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.item .d { color: var(--fg2); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
 .secTitle { font-size: 12px; font-weight: 600; color: var(--fg2); margin: 12px 0 4px; }
 
 .searchRow { display: flex; align-items: center; gap: 8px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; margin-bottom: 6px; }
 .searchRow svg { width: 16px; height: 16px; color: var(--fg2); flex: none; }
 #searchInput { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--fg); font: inherit; padding: 8px 0; user-select: text; -webkit-user-select: text; }
-#exploreBtn { white-space: nowrap; font-size: 12px; margin: 0; }
 
 /* Lyrics */
 #lyricsPanel { padding: 20px 24px 28px; text-align: center; }
@@ -227,10 +228,20 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
 .searchTop { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .searchTop .searchRow { flex: 1; margin: 0; }
-.ytmBtn { width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--bg2); border: 1px solid var(--line); }
+.ytmBtn {
+  height: 34px; border-radius: 8px; flex: none; background: var(--bg2); border: 1px solid var(--line);
+  margin: 0; padding: 0 10px; gap: 6px; display: flex; align-items: center; font-size: 12px; color: var(--fg); white-space: nowrap;
+}
 .ytmBtn:hover { border-color: var(--accent); }
-.ytmBtn img { width: 20px; height: 20px; display: block; }
-.ytmBtn svg { width: 18px; height: 18px; color: var(--fg2); }
+.ytmBtn svg { width: 15px; height: 15px; color: var(--fg2); }
+.libChips.sub { margin-top: -2px; }
+.libChips.sub .chip { font-size: 11px; }
+.libFilter {
+  width: 100%; box-sizing: border-box; margin: 0 0 8px; font: inherit; font-size: 12px; color: var(--fg);
+  background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.libFilter:focus { border-color: var(--accent); }
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 8px; }
 .chip { padding: 3px 10px; border-radius: 12px; background: var(--bg2); border: 1px solid var(--line); color: var(--fg2); font-size: 12px; }
@@ -238,22 +249,44 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .chip:hover:not(.on) { color: var(--fg); }
 
 /* row with action buttons on hover */
-.item { position: relative; }
 .item .acts { display: flex; gap: 2px; align-items: center; }
 .item .act { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: var(--fg2); opacity: 0; }
 .item .act svg { width: 16px; height: 16px; }
 .item:hover .act, .item .act:focus-visible { opacity: 1; }
 .item .act:hover { background: var(--bg3); color: var(--fg); }
-.item .d { min-width: 34px; text-align: right; }
 .moreLink { display: block; margin: 2px 0 6px 72px; }
+.list.noNum + .moreLink { margin-left: 50px; }
+
+/* Number cell: the number, a play icon on hover, an equalizer icon on the song that is playing */
+.item .n svg { display: none; width: 13px; height: 13px; vertical-align: middle; }
+.item:hover .n .num, .item.playing .n .num { display: none; }
+.item:hover .n svg:first-of-type { display: inline; color: var(--fg); }
+.item.playing:not(:hover) .n svg:last-of-type { display: inline; color: var(--accent); }
+.item.playing .t { color: var(--accent); font-weight: 600; }
+/* Search results and the library have no numbers; album pages have no per-song pictures */
+.list.noNum .item { grid-template-columns: 40px 1fr auto; }
+.list.noNum .item .n { display: none; }
+.list.noThumb .item { grid-template-columns: 22px 1fr auto; padding-top: 7px; padding-bottom: 7px; }
+.list.noThumb .item img, .list.noThumb .item .noimg { display: none; }
+.list.noNum.noThumb .item { grid-template-columns: 1fr auto; }
+
+/* Breadcrumb above album, artist and playlist pages */
+.crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; font-size: 12px; color: var(--fg2); min-width: 0; }
+.crumb { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; color: var(--fg2); max-width: 220px; }
+.crumb span, .crumb.cur { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb svg { width: 13px; height: 13px; flex: none; }
+button.crumb:hover { background: var(--bg2); color: var(--fg); }
+.crumb.cur { color: var(--fg); font-weight: 600; max-width: 260px; }
+.crumbs .sep { opacity: .6; }
 
 .bHead { display: flex; gap: 14px; align-items: flex-end; padding: 6px 0 12px; }
 .bHead img, .bHead .noimg { width: 110px; height: 110px; border-radius: var(--radius); object-fit: cover; background: var(--bg3); flex: none; }
 .bHead .bt { min-width: 0; }
+.bHead.plain { padding-top: 0; }
 .bTitle { font-size: 18px; font-weight: 700; line-height: 1.2; }
 .bSub { color: var(--fg2); font-size: 12px; margin: 3px 0 10px; }
 .bBtns { display: flex; gap: 8px; flex-wrap: wrap; }
-.btn { background: var(--accent); color: var(--accent-fg); border-radius: 16px; padding: 5px 14px; font-size: 12px; font-weight: 600; display: inline-flex; gap: 6px; align-items: center; }
+.btn { background: var(--accent); color: var(--accent-fg); border-radius: 16px; padding: 5px 14px; font-size: 12px; font-weight: 600; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .btn svg { width: 15px; height: 15px; }
 .btn.ghost { background: var(--bg2); color: var(--fg); border: 1px solid var(--line); }
 .btn:hover { filter: brightness(1.1); }
@@ -286,7 +319,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   padding: clamp(12px, 4vmin, 48px) 8px clamp(10px, 3vmin, 36px);
 }
 /* In large (or maximized) windows it is centered in the available space */
-@media (min-height: 560px) { #helpAbout { min-height: calc(100vh - var(--bar-h) - 90px); } }
+@media (min-height: 560px) { #helpAbout { min-height: calc(100vh - var(--bar-h) - var(--mb-h) - 90px); } }
 #helpPanel.measure #helpAbout { min-height: 0; }
 .aboutDiv { align-self: center; height: clamp(110px, 28vmin, 320px); width: 1px; background: linear-gradient(transparent, var(--line) 20%, var(--line) 80%, transparent); flex: none; }
 .stamp {
@@ -315,7 +348,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .mbHint { margin-left: auto; font-size: 11px; color: var(--fg2); }
 
 /* Title: continuous marquee on click (smooth, Winamp style) */
-#titleBox { cursor: pointer; }
 #titleBox.ticker #title { display: inline-flex; animation: ticker var(--tk-t, 12s) linear infinite; will-change: transform; }
 #titleBox.ticker .tk { padding-right: 2.5em; white-space: nowrap; }
 #titleBox.ticker .tk i { font-style: normal; color: var(--accent); padding-left: 2.5em; }
@@ -327,7 +359,6 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .lnk:hover { color: var(--accent); text-decoration: underline; }
 .adTag { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .05em; padding: 0 5px; border-radius: 3px; background: #e8b400; color: #111; margin-right: 6px; vertical-align: 1px; }
 
-#viz { height: 40%; cursor: pointer; pointer-events: auto; }
 .link.first { margin-left: 0; }
 
 /* Help */
@@ -350,14 +381,11 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 #fsTime { font-size: clamp(12px, 1.8vmin, 20px); color: #8a8a96; margin-top: .6em; font-variant-numeric: tabular-nums; }
 
 /* ================= Account, settings descriptions ================= */
-.ytmBtn { width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font-size: 12px; color: var(--fg); }
-.ytmBtn svg { width: 15px; height: 15px; }
 .row .lt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .row .desc { font-size: 11px; color: var(--fg2); line-height: 1.35; }
 #fsViz.idle, #fsViz.idle * { cursor: none; }
 #helpTitle { margin: 2px 0 10px; }
 .helpLinks { display: inline-flex; gap: 14px; flex-wrap: wrap; }
-.btn { white-space: nowrap; }
 .aboutLogo { width: clamp(64px, 15vmin, 156px); height: auto; aspect-ratio: 1; display: block; margin-bottom: .6em; }
 
 /* ================= L/R balance in the bar (Winamp style) ================= */
@@ -384,6 +412,10 @@ body.mini #titleBox { font-size: 13px; }
 body.mini #sub { font-size: 11px; }
 body.mini .time { min-width: 32px; font-size: 11px; }
 body.mini #tools, body.mini #panel, body.mini #menubar { display: none !important; }
+/* Video over the artwork: the artwork underneath is hidden, so none of its edge can show at the rounded corners */
+#art.pipOn { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
+#art.pipOn > * { visibility: hidden; }
+body.mini .lnk, body.mini #art { pointer-events: none; }   /* no search panel or visualizer in the mini player: the art just drags the window */
 body.mini #ctrl > :not(#prevBtn):not(#playBtn):not(#nextBtn):not(#miniRestore) { display: none !important; }
 body.mini #miniRestore { display: grid; margin-left: 2px; }
 body.mini .cb.play { width: 32px; height: 32px; }
@@ -405,6 +437,8 @@ body.mini .cb { width: 28px; height: 28px; }
 #fsCtl button:hover { background: rgba(255,255,255,.14); }
 #fsCtl button svg { width: 22px; height: 22px; }
 #fsCtl .fsPlay { width: 48px; height: 48px; background: #f2f2f5; color: #000; }
+#fsCtl button.on { color: var(--accent); }
+#fsCtl button[hidden] { display: none; }
 #fsCtl .fsPlay:hover { background: var(--accent); color: var(--accent-fg); }
 #fsCtl .fsMode { width: auto; height: 36px; border-radius: 18px; padding: 0 14px 0 10px; display: inline-flex; gap: 8px; font-size: 13px; background: rgba(255,255,255,.1); }
 #fsCtl .fsMode svg { width: 18px; height: 18px; }
