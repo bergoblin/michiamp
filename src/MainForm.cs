@@ -59,13 +59,12 @@ namespace Michiamp
         // Tray
         private NotifyIcon _tray;
         private ContextMenuStrip _menu;
-        private ToolStripMenuItem _miShow, _miQuit;
-        private TrayPlayer _trayPlayer;
-        private ToolStripControlHost _trayHost;
-        private readonly Timer _trayTimer;
+        private ToolStripMenuItem _miPlay, _miStop, _miPrev, _miNext, _miShow, _miQuit;
+        private readonly Taskbar _taskbar = new Taskbar();
+        private DateTime _taskbarAt;
         private bool _playing;
         private string _nowText = "";
-        private string _trTitle = "", _trArtist = "", _trArt = "";
+        private string _trTitle = "", _trArtist = "";
         private Form _loginForm;
 
         // Full screen
@@ -125,9 +124,6 @@ namespace Michiamp
             _cover = new Panel();
             _cover.Visible = false;
             Controls.Add(_cover);
-            _trayTimer = new Timer();
-            _trayTimer.Interval = 250;   // refreshes the tray menu player progress while the menu is open
-            _trayTimer.Tick += (s, e) => UpdateTrayProgress();
             _coverTimer = new Timer();
             _coverTimer.Interval = 1500;   // safety net in case the page never reports that it finished resizing
             _coverTimer.Tick += (s, e) => { _coverTimer.Stop(); _cover.Visible = false; };
@@ -393,6 +389,10 @@ namespace Michiamp
                 case "open":
                     OpenExternal(arg);
                     break;
+                case "copy":   // "Share": the song's link to the clipboard (only YouTube Music links)
+                    if (arg.StartsWith("https://music.youtube.com/", StringComparison.Ordinal) && arg.Length < 300)
+                        try { Clipboard.SetText(arg); } catch { }
+                    break;
                 case "openThemes":
                     Settings.EnsureThemesFolder();
                     try { Directory.CreateDirectory(Settings.ThemesFolder); Process.Start("explorer.exe", "\"" + Settings.ThemesFolder + "\""); } catch { }
@@ -452,16 +452,18 @@ namespace Michiamp
                     if (_themeCsv != null) SendYtm("colors|" + _themeCsv);
                     PostShell("B");
                     return;
-                case 'T':   // "T1|title|artist|artwork"  (1 = playing)
+                case 'T':   // "T1|title|artist"  (1 = playing)
                     {
                         string[] tp = m.Substring(1).Split('|');
                         _playing = tp.Length > 0 && tp[0] == "1";
                         _trTitle = tp.Length > 1 ? tp[1] : "";
                         _trArtist = tp.Length > 2 ? tp[2] : "";
-                        _trArt = tp.Length > 3 ? tp[3] : "";
                         _nowText = _trTitle.Length == 0 ? "" : (_trArtist.Length > 0 ? _trArtist + " - " + _trTitle : _trTitle);
+                        // Window title, as in classic players: shown on the taskbar, its preview and Alt+Tab
+                        string title = _nowText.Length == 0 ? "Michiamp" : _nowText + " - Michiamp";
+                        if (Text != title) Text = title;
                         UpdateTray();
-                        UpdateTrayPlayer();
+                        _taskbar.SetPlaying(_playing);
                     }
                     return;
                 case 'J':   // the page finished adapting to the full screen size
@@ -482,6 +484,7 @@ namespace Michiamp
                 case 'S':
                     _lastState = m;
                     _dirty = true;
+                    UpdateTaskbarProgress();
                     break;
             }
             PostShell(m);
@@ -570,7 +573,9 @@ namespace Michiamp
             };
             float sc = ScaleFactor;
             Point pt = _shell.PointToScreen(new Point((int)Math.Round(x * sc), (int)Math.Round(y * sc)));
-            menu.Show(pt);
+            // "up": the menu opens above the point (controls at the bottom of the screen)
+            if (head.Length > 3 && head[3] == "up") menu.Show(pt, ToolStripDropDownDirection.AboveRight);
+            else menu.Show(pt);
             _openMenu = menu;
             // Clicks inside the web views happen in another process, so the menu does not see them and
             // would stay open. Watch the mouse buttons and close it on any click outside the menu.
@@ -1206,6 +1211,25 @@ namespace Michiamp
         {
             const int WM_GETMINMAXINFO = 0x0024;
             const int WM_HOTKEY = 0x0312;
+            const int WM_COMMAND = 0x0111;
+
+            // Taskbar button (re)created: add the previous / play / next buttons under the preview
+            if (m.Msg == Taskbar.ButtonCreatedMsg && Taskbar.ButtonCreatedMsg != 0)
+            {
+                string L = _s.ResolvedLanguage;
+                _taskbar.Init(Handle, Strings.Get(L, "prev"), Strings.Get(L, "playPause"), Strings.Get(L, "stop"), Strings.Get(L, "next"));
+                _taskbar.SetPlaying(_playing);
+            }
+            if (m.Msg == WM_COMMAND && ((m.WParam.ToInt64() >> 16) & 0xFFFF) == 0x1800)   // THBN_CLICKED
+            {
+                switch ((int)(m.WParam.ToInt64() & 0xFFFF))
+                {
+                    case Taskbar.IdPrev: Command("prev"); return;
+                    case Taskbar.IdPlay: Command("playPause"); return;
+                    case Taskbar.IdNext: Command("next"); return;
+                    case Taskbar.IdStop: Command("stop"); return;
+                }
+            }
 
             if (m.Msg == WM_HOTKEY)
             {
@@ -1581,28 +1605,29 @@ namespace Michiamp
 
         // ------------------------------------------------------------------ System tray
 
-        /// <summary>Creates the tray icon and its menu (compact player + show/quit).</summary>
+        /// <summary>Creates the tray icon and its menu (player commands, show/hide, quit).</summary>
         private void BuildTray()
         {
             _menu = new ContextMenuStrip();
             _menu.ShowImageMargin = false;
-            _trayPlayer = new TrayPlayer(DpiScale);
-            _trayPlayer.Command += c => Command(c);
-            _trayHost = new ToolStripControlHost(_trayPlayer) { AutoSize = false, Size = _trayPlayer.Size, Margin = Padding.Empty, Padding = Padding.Empty };
+            _miPlay = new ToolStripMenuItem();
+            _miPlay.Click += (s, e) => Command("playPause");
+            _miStop = new ToolStripMenuItem();
+            _miStop.Click += (s, e) => Command("stop");
+            _miPrev = new ToolStripMenuItem();
+            _miPrev.Click += (s, e) => Command("prev");
+            _miNext = new ToolStripMenuItem();
+            _miNext.Click += (s, e) => Command("next");
             _miShow = new ToolStripMenuItem();
             _miShow.Click += (s, e) => ToggleWindow();
             _miQuit = new ToolStripMenuItem();
             _miQuit.Click += (s, e) => Quit();
-            _menu.Items.AddRange(new ToolStripItem[] { _trayHost, new ToolStripSeparator(), _miShow, _miQuit });
+            _menu.Items.AddRange(new ToolStripItem[] { _miPlay, _miStop, _miPrev, _miNext, new ToolStripSeparator(), _miShow, _miQuit });
             _menu.Opening += (s, e) =>
             {
                 UpdateTray();
-                UpdateTrayPlayer();
-                UpdateTrayProgress();
                 MenuTheme.Apply(_menu, TrayMenuColors());
-                _trayTimer.Start();
             };
-            _menu.Closed += (s, e) => _trayTimer.Stop();
 
             _tray = new NotifyIcon();
             _tray.Icon = LoadIcon(SystemInformation.SmallIconSize);
@@ -1622,49 +1647,46 @@ namespace Michiamp
             string L = _s.ResolvedLanguage;
             _miShow.Text = Strings.Get(L, Visible && WindowState != FormWindowState.Minimized ? "hide" : "show");
             _miQuit.Text = Strings.Get(L, "quit");
+            _miPlay.Text = Strings.Get(L, "playPause");
+            _miStop.Text = Strings.Get(L, "stop");
+            _miPrev.Text = Strings.Get(L, "prev");
+            _miNext.Text = Strings.Get(L, "next");
+            _miStop.Enabled = _miPrev.Enabled = _miNext.Enabled = _trTitle.Length > 0;
+            _taskbar.SetTexts(Strings.Get(L, "prev"), Strings.Get(L, "playPause"), Strings.Get(L, "stop"), Strings.Get(L, "next"));
             // Standard Windows tooltip: the current song
             string tip = string.IsNullOrEmpty(_nowText) ? "Michiamp" : "Michiamp\n" + _nowText;
             try { _tray.Text = Truncate(tip, 63); } catch { }
         }
 
-        // ------------------------------------------------------------------ Tray menu player
-
-        /// <summary>Shows the current song in the tray menu player.</summary>
-        private void UpdateTrayPlayer()
-        {
-            if (_trayPlayer == null) return;
-            _trayPlayer.SetTrack(_trTitle, _trArtist, _trArt, _playing, Strings.Get(_s.ResolvedLanguage, "nothing"));
-        }
+        // ------------------------------------------------------------------ Taskbar progress
 
         private static readonly System.Text.RegularExpressions.Regex TimeRx = new System.Text.RegularExpressions.Regex("\"time\":([0-9.]+)");
         private static readonly System.Text.RegularExpressions.Regex DurRx = new System.Text.RegularExpressions.Regex("\"dur\":([0-9.]+)");
 
-        /// <summary>Updates the tray menu progress bar from the last reported state.</summary>
-        private void UpdateTrayProgress()
+        /// <summary>Shows the song progress on the taskbar button (at most twice per second).</summary>
+        private void UpdateTaskbarProgress()
         {
-            if (_trayPlayer == null) return;
+            if ((DateTime.UtcNow - _taskbarAt).TotalMilliseconds < 500) return;
+            _taskbarAt = DateTime.UtcNow;
             string st = _lastState ?? "";
             double t = 0, d = 0;
             var mt = TimeRx.Match(st); var md = DurRx.Match(st);
             if (mt.Success) double.TryParse(mt.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out t);
             if (md.Success) double.TryParse(md.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out d);
-            if (string.IsNullOrEmpty(_trTitle)) { t = 0; d = 0; }
-            _trayPlayer.SetProgress(t, d);
+            _taskbar.SetProgress(t, d, !string.IsNullOrEmpty(_trTitle));
         }
 
         private Color _thBg = Color.Empty, _thFg, _thAccent;
         private string _themeCsv;
-        /// <summary>Receives the theme colors from the interface for the native tray player.</summary>
+        /// <summary>Receives the theme colors from the interface for the native menus.</summary>
         private void ApplyPopupColors(string csv)
         {
             _themeCsv = csv;
             string[] c = csv.Split(',');
             Func<int, Color, Color> col = (i, d) => { try { return c.Length > i && c[i].Trim().StartsWith("#") ? ColorTranslator.FromHtml(c[i].Trim()) : d; } catch { return d; } };
-            var p = _trayPlayer;
-            if (p == null) return;
-            p.Bg = col(0, p.Bg); p.Fg = col(1, p.Fg); p.Fg2 = col(2, p.Fg2); p.Accent = col(3, p.Accent);
-            _thBg = p.Bg; _thFg = p.Fg; _thAccent = p.Accent;
-            p.ApplyColors();
+            _thBg = col(0, Color.FromArgb(0x1d, 0x1d, 0x23));
+            _thFg = col(1, Color.FromArgb(0xf2, 0xf2, 0xf5));
+            _thAccent = col(3, Color.FromArgb(0x9b, 0x8c, 0xff));
             SendYtm("colors|" + csv);   // accent color for the full screen video controls
         }
 
@@ -1781,7 +1803,7 @@ namespace Michiamp
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _saveTimer.Stop();
             _coverTimer.Stop();
-            _trayTimer.Stop();
+            _taskbar.Dispose();
             try { if (_ytmCtl != null) _ytmCtl.Close(); } catch { }
             if (_tray != null)
             {

@@ -2,6 +2,34 @@
 
 All notable changes to Michiamp are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.3] - 2026-12-13
+
+### Added
+- New full screen effect, Gravity assist: a black hole seen almost edge-on, with the light of its disk bent over and under it. A ship with a spinning wheel (artificial gravity) falls in, is captured and fights its way out: it burns two strap-on boosters one after the other, drops each one when it is empty (they spiral into the black hole) and breaks free with its main engine. It follows the beat: every bass hit flares the black hole, sends out a ripple and pushes the engines.
+- Double click in full screen (visualizer or video) leaves full screen, like YouTube.
+- Ctrl+F always starts a new search: the box is emptied and ready to type, even if it had an older search.
+- Stop button (pause and back to the start of the song), like classic players. Also in the tray menu.
+- Audio format next to the time: kbps and kHz of the audio YouTube Music is sending (codec and channels in its tooltip).
+- J jumps to a song in the queue: type part of its name and press Enter.
+- Windows taskbar: previous / play / stop / next buttons under the window preview, and the song progress on the icon (yellow when paused).
+- Backup ways into YouTube Music: if YouTube changes a small part of its site (a button, the queue, the song data, the layout of search results or pages), Michiamp switches to another way to do the same thing, so it keeps working until an update. Settings → Troubleshooting shows a short notice when this happens, and the diagnostics file (Ctrl+Shift+F12) lists which parts use a backup way.
+
+- Dislike button next to Like (as on YouTube Music), in the bar and in full screen.
+- The window title shows the song ("Artist - Title - Michiamp"), so it appears on the taskbar, its preview and Alt+Tab.
+- Equalizer presets menu: load, save and delete your own presets. AUTO loads an equalizer saved for a song, album or artist when it plays, and gives back your usual one with the next song (a small tag shows where it came from).
+- Full screen controls like YouTube Music's, for video and for the visualizer: progress on top; previous, play / pause, stop, next and the time; the song (cover, title, "artist • album • year") with like / dislike and a ⋮ menu (song radio, save to playlist, add to / remove from liked songs, go to album, go to artist, lyrics, share (copies the link), and video quality for videos); volume, captions, repeat, shuffle, song / video switch and exit.
+- Playlists of your YouTube Music account, like YouTube Music's "Save to playlist": the + button (and the + of search results, albums and the ⋮ menu) lists your playlists and makes new ones. Songs already in a playlist are not added twice (YouTube Music checks it, and knows that a music video and its song are the same track).
+- Playlist editor in Queue (P) → Playlists: open a playlist to play it, move songs up or down, remove them, rename it, change its privacy (private, unlisted, public) or delete it. "Save as playlist" saves the queue to your account.
+
+### Changed
+- The tray icon menu (right click) is a simple menu now: play / pause, stop, previous, next, show / hide and quit.
+- The player bar is laid out like classic players: previous, play / pause, stop and next together, and shuffle and repeat as keys with a light (repeat all: light on; repeat one: split light and a "1"). The light blinks once when it changes. The window is not wider than in 0.9.2.
+- The equalizer's On switch is now an ON key with a light, next to the new AUTO key.
+- Local lists are only used when you are signed out (or as a backup if your playlists can't be read). Lists you already have stay under Queue (P) → Playlists, each with a button to upload it to your account (then you can remove the copy on the PC).
+
+### Fixed
+- Search without a filter showed only the top result: YouTube Music now returns those results as one mixed list (songs, albums, artists, playlists...), and Michiamp shows all of them again.
+
 ## [0.9.2] - 2026-11-26
 
 ### Fixed

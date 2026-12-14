@@ -8,7 +8,7 @@
 //   B startup · S state · T tray · R resume · L lyrics · Q queue · H search · Y library
 //   V visualizer · F full screen · K key (in video mode) · G page (album/artist/playlist)
 //   E song ended (local list mode) · U full queue (to save it) · X diagnostics · D playback stalled
-//   (K also carries the full screen control actions: __pp, __prev, __next)
+//   (K also carries the full screen control actions: __pp, __prev, __next, __exitFs...)
 (() => {
   "use strict";
   if (window.top !== window) return;
@@ -22,6 +22,14 @@
   const player = () => document.getElementById("movie_player");
   const video = () => q("video.video-stream") || q("video");
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+  // Health of each way into YouTube Music: "ok" = the usual way works, "alt" = a backup way was needed,
+  // "fail" = nothing worked. When YouTube changes something small, the backup ways keep Michiamp working
+  // until an update; the host shows a short notice in Settings and the diagnostics file lists the details.
+  const health = {};
+  const mark = (k, how) => { health[k] = how; };
+  let healthSent = "", altQueue = [];
+  const altLike = {};
 
   // Prevents the "Leave site?" prompt when Michiamp navigates.
   window.addEventListener("beforeunload", e => { e.stopImmediatePropagation(); }, true);
@@ -92,31 +100,52 @@
     html.mb-full #mb-keep { display: block; }
     #mb-ctl {
       display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483647;
-      padding: 40px 28px 18px; font: 13px "Segoe UI", system-ui, sans-serif; color: #fff;
-      background: linear-gradient(transparent, rgba(0,0,0,.78)); transition: opacity .25s; user-select: none;
+      padding: 40px 24px 14px; font: 13px "Segoe UI", system-ui, sans-serif; color: #fff;
+      background: linear-gradient(transparent, rgba(0,0,0,.82)); transition: opacity .25s; user-select: none;
     }
     html.mb-full #mb-ctl { display: block; }
     html.mb-nocursor #mb-ctl { opacity: 0; pointer-events: none; }
-    #mb-ctl .mb-row { display: flex; align-items: center; gap: 10px; }
-    #mb-ctl .mb-t { font-variant-numeric: tabular-nums; opacity: .85; min-width: 44px; text-align: center; font-size: 12px; }
+    #mb-ctl .mb-row { display: flex; align-items: center; gap: 6px; }
+    #mb-ctl .mb-t { font-variant-numeric: tabular-nums; color: #c9c9d2; font-size: 12px; margin: 0 8px; white-space: nowrap; }
     #mb-ctl .mb-seek { flex: 1; height: 16px; display: flex; align-items: center; cursor: pointer; }
     #mb-ctl .mb-track { position: relative; flex: 1; height: 4px; border-radius: 2px; background: rgba(255,255,255,.28); }
     #mb-ctl .mb-seek:hover .mb-track { height: 6px; }
     #mb-ctl .mb-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--mb-accent, #9b8cff); }
-    #mb-ctl .mb-btns { margin-top: 8px; }
+    #mb-ctl .mb-btns { margin-top: 6px; }
     #mb-ctl button {
-      all: unset; box-sizing: border-box; width: 38px; height: 38px; border-radius: 50%;
-      display: grid; place-items: center; cursor: pointer; color: #fff;
+      all: unset; box-sizing: border-box; width: 36px; height: 36px; border-radius: 50%; flex: none;
+      display: grid; place-items: center; cursor: pointer; color: #fff; position: relative;
     }
     #mb-ctl button:hover { background: rgba(255,255,255,.16); }
-    #mb-ctl button.mb-play { width: 46px; height: 46px; background: #fff; color: #000; }
+    #mb-ctl button.mb-play { width: 44px; height: 44px; background: #fff; color: #000; }
     #mb-ctl button.mb-play:hover { background: var(--mb-accent, #9b8cff); color: #fff; }
     #mb-ctl button.mb-on { color: var(--mb-accent, #9b8cff); }
-    #mb-ctl button[hidden] { display: none; }
+    #mb-ctl [hidden] { display: none !important; }
     #mb-ctl svg { width: 22px; height: 22px; fill: currentColor; }
-    #mb-ctl .mb-grow { flex: 1; }
-    #mb-ctl .mb-vol { width: 110px; height: 16px; display: flex; align-items: center; cursor: pointer; margin-left: -4px; }
+    #mb-ctl .mb-sm svg { width: 19px; height: 19px; }
+    #mb-ctl .mb-mid { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 10px; }
+    #mb-ctl .mb-art { width: 71px; height: 40px; flex: none; border-radius: 3px; object-fit: cover; background: #333; }
+    #mb-ctl .mb-meta { min-width: 0; max-width: 46%; line-height: 1.3; }
+    #mb-ctl .mb-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #mb-ctl .mb-sub { font-size: 12px; color: #c9c9d2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #mb-ctl .mb-rate { display: inline-flex; border-radius: 16px; background: rgba(255,255,255,.08); flex: none; }
+    #mb-ctl .mb-rate button { width: 32px; height: 30px; }
+    #mb-ctl .mb-rate button + button { border-left: 1px solid rgba(255,255,255,.15); border-radius: 0 15px 15px 0; }
+    #mb-ctl .mb-rate button:first-child { border-radius: 15px 0 0 15px; }
+    #mb-ctl .mb-more { background: rgba(255,255,255,.1); }
+    #mb-ctl .mb-vol { width: 90px; height: 16px; display: flex; align-items: center; cursor: pointer; flex: none; }
     #mb-ctl .mb-vol:hover .mb-track { height: 6px; }
+    /* Repeat and shuffle as keys with a light, like in Michiamp's bar */
+    #mb-ctl .mb-keys { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); flex: none; }
+    #mb-ctl .mb-keys button { width: 32px; height: 28px; border-radius: 5px; color: #c9c9d2; }
+    #mb-ctl .mb-keys svg { width: 16px; height: 16px; margin-top: 4px; }
+    #mb-ctl .mb-led { position: absolute; top: 3px; left: 50%; width: 12px; height: 3px; margin-left: -6px; border-radius: 2px; background: rgba(255,255,255,.2); }
+    #mb-ctl .mb-keys .mb-lit, #mb-ctl .mb-keys .mb-one { color: #fff; }
+    #mb-ctl .mb-lit .mb-led, #mb-ctl .mb-one .mb-led { background: var(--mb-accent, #9b8cff); box-shadow: 0 0 6px var(--mb-accent, #9b8cff); }
+    #mb-ctl .mb-one .mb-led { width: 5px; }
+    #mb-ctl .mb-one .mb-led::after { content: ""; position: absolute; left: 7px; top: 0; width: 5px; height: 3px; border-radius: 2px; background: var(--mb-accent, #9b8cff); box-shadow: 0 0 6px var(--mb-accent, #9b8cff); }
+    #mb-ctl .mb-n1 { display: none; position: absolute; right: 3px; bottom: 2px; font: 700 8px/1 Consolas, monospace; color: var(--mb-accent, #9b8cff); }
+    #mb-ctl .mb-one .mb-n1 { display: block; }
     #mb-flash {
       position: fixed; left: 50%; top: 50%; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; z-index: 2147483647;
       display: none; place-items: center; background: rgba(0,0,0,.55); color: #fff; pointer-events: none; opacity: 0;
@@ -132,7 +161,6 @@
     }
     html.mb-full #mb-osd { display: block; }
     #mb-osd.mb-show { opacity: 1; }
-    #mb-ctl .mb-title { font-size: 15px; font-weight: 600; margin: 0 6px 8px; text-shadow: 0 1px 3px rgba(0,0,0,.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #mb-cc {
       display: none; position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 2147483646;
       max-width: 80vw; text-align: center; pointer-events: none; transition: bottom .25s;
@@ -206,11 +234,13 @@
     e.stopImmediatePropagation();
     if (view === "full") act("pp");          // full screen video: a click pauses / resumes at once
   }, true);
-  // Double clicks never reach YouTube (it would open its own full screen); full screen is F or Alt+Enter
+  // Double clicks never reach YouTube (it would open its own full screen). In Michiamp's full screen a double
+  // click leaves it, like YouTube (not on its controls); entering full screen is F or Alt+Enter.
   document.addEventListener("dblclick", e => {
     if (!e.isTrusted) return;
     e.preventDefault();
     e.stopImmediatePropagation();
+    if (view === "full" && !inCtl(e)) act("exitFs");
   }, true);
 
   // ------------------------------------------------------------ Full screen controls (video)
@@ -222,8 +252,14 @@
     vol: "M4 9v6h4l5 4V5L8 9zm11.5-1.3v2.1a2.5 2.5 0 0 1 0 4.4v2.1a4.5 4.5 0 0 0 0-8.6z",
     like: "M2 21h4V9H2zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L13.2 1 6.6 7.6c-.4.4-.6.9-.6 1.4v10a2 2 0 0 0 2 2h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7z",
     likeO: "M9 21h9c.8 0 1.5-.5 1.8-1.2l3-7.1c.1-.2.2-.5.2-.7v-2a2 2 0 0 0-2-2h-6.3l1-4.6v-.3c0-.4-.2-.8-.4-1.1L14.2 1 7.6 7.6C7.2 8 7 8.5 7 9v10a2 2 0 0 0 2 2zM9 9l4.3-4.3L12 10h9v2l-3 7H9zM1 9h4v12H1z",
-    mute: "M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"
+    mute: "M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z",
+    stop: "M6.5 6.5h11v11h-11z",
+    shuffle: "M10.6 9.2 5.4 4 4 5.4l5.2 5.2zM14.5 4l2 2L4 18.6 5.4 20 18 7.5l2 2V4zm.3 9.4-1.4 1.4 3.1 3.1-2 2.1H20v-5.5l-2 2z",
+    repeat: "M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z",
+    more: "M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+    note: "M12 3v10.6A4 4 0 1 0 14 17V7h4V3z"
   };
+  ICON.dislike = ICON.like; ICON.dislikeO = ICON.likeO;   // the same hand, turned upside down (see ico)
   // YouTube Music enforces Trusted Types: no innerHTML, everything is built with DOM APIs
   const NS = "http://www.w3.org/2000/svg";
   function ico(k) {
@@ -231,6 +267,7 @@
     sv.setAttribute("viewBox", "0 0 24 24");
     const pa = document.createElementNS(NS, "path");
     pa.setAttribute("d", ICON[k]);
+    if (k.indexOf("dislike") === 0) pa.setAttribute("transform", "rotate(180 12 12)");
     sv.appendChild(pa);
     return sv;
   }
@@ -254,20 +291,27 @@
     const c = document.createElement("div");
     c.id = "mb-ctl";
     const btn = (a, icon, extra) => el("button", Object.assign({ "data-a": a }, extra || {}), [ico(icon)]);
-    const ccb = btn("cc", "cc", { id: "mb-ccb" });
+    const key = (a, icon, id) => el("button", { "data-a": a, id }, [el("i", { cls: "mb-led" }), ico(icon), el("b", { cls: "mb-n1", text: "1" })]);
+    const ccb = btn("cc", "cc", { id: "mb-ccb", cls: "mb-sm" });
     ccb.hidden = true;
-    c.appendChild(el("div", { cls: "mb-title", id: "mb-ttl" }));
+    // Same layout as YouTube Music's full screen: progress on top; playback and time; the song with
+    // like / dislike and more options; volume, captions, repeat / shuffle, song / video and exit
     c.appendChild(el("div", { cls: "mb-row" }, [
-      el("span", { cls: "mb-t", id: "mb-cur", text: "0:00" }),
-      el("div", { cls: "mb-seek", id: "mb-seek" }, [el("div", { cls: "mb-track" }, [el("div", { cls: "mb-fill", id: "mb-fill" })])]),
-      el("span", { cls: "mb-t", id: "mb-dur", text: "0:00" })
+      el("div", { cls: "mb-seek", id: "mb-seek" }, [el("div", { cls: "mb-track" }, [el("div", { cls: "mb-fill", id: "mb-fill" })])])
     ]));
     c.appendChild(el("div", { cls: "mb-row mb-btns" }, [
-      btn("prev", "prev"), btn("pp", "play", { cls: "mb-play", id: "mb-pp" }), btn("next", "next"),
-      btn("like", "likeO", { id: "mb-like" }),
-      btn("mute", "vol", { id: "mb-mute" }),
+      btn("prev", "prev"), btn("pp", "play", { cls: "mb-play", id: "mb-pp" }), btn("stop", "stop", { cls: "mb-sm" }), btn("next", "next"),
+      el("span", { cls: "mb-t", id: "mb-time", text: "0:00 / 0:00" }),
+      el("div", { cls: "mb-mid" }, [
+        el("img", { cls: "mb-art", id: "mb-art", alt: "" }),
+        el("div", { cls: "mb-meta" }, [el("div", { cls: "mb-title", id: "mb-ttl" }), el("div", { cls: "mb-sub", id: "mb-sub" })]),
+        el("span", { cls: "mb-rate", id: "mb-rate" }, [btn("like", "likeO", { id: "mb-like", cls: "mb-sm" }), btn("dislike", "dislikeO", { id: "mb-dislike", cls: "mb-sm" })]),
+        btn("more", "more", { cls: "mb-more mb-sm", id: "mb-more" })
+      ]),
       el("div", { cls: "mb-vol", id: "mb-vol" }, [el("div", { cls: "mb-track" }, [el("div", { cls: "mb-fill", id: "mb-vfill" })])]),
-      el("span", { cls: "mb-grow" }), ccb, btn("exit", "exit")
+      btn("mute", "vol", { id: "mb-mute", cls: "mb-sm" }), ccb,
+      el("span", { cls: "mb-keys" }, [key("repeat", "repeat", "mb-rep"), key("shuffle", "shuffle", "mb-shuf")]),
+      btn("av", "note", { id: "mb-av", cls: "mb-sm" }), btn("exit", "exit", { cls: "mb-sm" })
     ]));
     document.body.appendChild(c);
     const cc = document.createElement("div");
@@ -279,6 +323,8 @@
       const a = b.dataset.a;
       if (a === "exit") post("F");
       else if (a === "cc") toggleCaptions();
+      else if (a === "stop") stop();
+      else if (a === "more") { const r = b.getBoundingClientRect(); act("more", { x: Math.round(r.left), y: Math.round(r.top) }); }
       else act(a);
       setTimeout(updateCtl, 200);
     });
@@ -319,34 +365,44 @@
   function updateCtl() {
     const c = document.getElementById("mb-ctl");
     if (!c) return;
-    const v = video();
-    const cur = v ? v.currentTime : 0, d = v && isFinite(v.duration) ? v.duration : 0;
-    c.querySelector("#mb-cur").textContent = fmt(cur);
-    c.querySelector("#mb-dur").textContent = fmt(d);
+    const v = video(), mp = player();
+    // The song (from the same data as Michiamp's bar, with its backups)
+    let st = null;
+    try { st = readState(); } catch (e) { }
+    const cur = v ? v.currentTime : (st ? st.time : 0), d = v && isFinite(v.duration) && v.duration ? v.duration : (st ? st.dur : 0);
+    c.querySelector("#mb-time").textContent = `${fmt(cur)} / ${fmt(d)}`;
     if (!seeking) c.querySelector("#mb-fill").style.width = (d ? cur / d * 100 : 0) + "%";
-    const playing = !!(v && !v.paused);
+    const playing = v ? !v.paused : !!(st && st.playing);
     const pp = c.querySelector("#mb-pp");
     if (pp.dataset.st !== String(playing)) { pp.dataset.st = String(playing); pp.replaceChildren(ico(playing ? "pause" : "play")); }
-    const bar = q("ytmusic-player-bar");
-    c.querySelector("#mb-ttl").textContent = bar ? txt(bar.querySelector(".title")) : "";
-    const mp = player();
+    c.querySelector("#mb-ttl").textContent = st ? st.title : "";
+    c.querySelector("#mb-sub").textContent = st ? [st.artist, st.album, st.year].filter(Boolean).join(" • ") : "";   // like YouTube Music
+    const art = c.querySelector("#mb-art");
+    if (st && st.art && art.getAttribute("src") !== st.art) art.setAttribute("src", st.art);
+    art.hidden = !(st && st.art);
     let vol = readVolume(mp), muted = false;
     try { muted = !!(mp && mp.isMuted && mp.isMuted()); } catch (e) { }
     if (vol == null) vol = 100;
     if (!volDrag) c.querySelector("#mb-vfill").style.width = vol + "%";
-    // Like (only when YouTube Music shows it, i.e. signed in)
-    const lr = likeRenderer(), lk = c.querySelector("#mb-like");
-    const ls = lr ? (lr.getAttribute("like-status") || "INDIFFERENT") : null;
-    let signedIn = true;
-    try { if (window.ytcfg && ytcfg.get) signedIn = !!ytcfg.get("LOGGED_IN"); } catch (e) { }
-    lk.hidden = ls == null || !signedIn;
-    if (lk.dataset.st !== String(ls)) { lk.dataset.st = String(ls); lk.replaceChildren(ico(ls === "LIKE" ? "like" : "likeO")); lk.classList.toggle("mb-on", ls === "LIKE"); }
+    // Like / dislike (only when signed in)
+    const ls = st ? st.like : null;
+    c.querySelector("#mb-rate").hidden = ls == null || (st && st.loggedIn === false);
+    for (const [id, kind] of [["#mb-like", "LIKE"], ["#mb-dislike", "DISLIKE"]]) {
+      const b = c.querySelector(id), on = ls === kind, icon = (kind === "LIKE" ? "like" : "dislike") + (on ? "" : "O");
+      if (b.dataset.st !== icon) { b.dataset.st = icon; b.replaceChildren(ico(icon)); b.classList.toggle("mb-on", on); }
+    }
     const mb = c.querySelector("#mb-mute"), mk = muted || vol === 0 ? "mute" : "vol";
     if (mb.dataset.st !== mk) { mb.dataset.st = mk; mb.replaceChildren(ico(mk)); }
     const ccb = c.querySelector("#mb-ccb");
     const has = captionTracks().length > 0;
     ccb.hidden = !has;
     ccb.classList.toggle("mb-on", has && ccOn);
+    // Repeat (off / all / one) and shuffle lights, and the switch back to the song (audio)
+    const rep = readRepeat(), rb = c.querySelector("#mb-rep");
+    rb.classList.toggle("mb-lit", rep === "ALL");
+    rb.classList.toggle("mb-one", rep === "ONE");
+    c.querySelector("#mb-shuf").classList.toggle("mb-lit", !!(st && st.shuffle));
+    c.querySelector("#mb-av").hidden = !(st && st.avAvail);
   }
 
   // Play / pause feedback in the center of the full screen video (the action just done, like YouTube)
@@ -593,6 +649,29 @@
     return { avail, mode, videoMode, el };
   }
 
+  // Audio format YouTube is sending (like the kbps / kHz boxes of classic players): the stream in use, from
+  // the player's own statistics, looked up in the song's list of formats. Read at most every few seconds.
+  let fmtCache = { id: "", at: 0, val: null };
+  function audioFmt(mp, videoId) {
+    if (!mp || !videoId) return null;
+    const now = Date.now();
+    if (fmtCache.id === videoId && now - fmtCache.at < 4000) return fmtCache.val;
+    let val = null;
+    try {
+      const stats = mp.getStatsForNerds && mp.getStatsForNerds();
+      const m = /\((\d+)\)\s*$/.exec((stats && stats.codecs) || "");
+      const pr = m && mp.getPlayerResponse && mp.getPlayerResponse();
+      const f = pr && pr.streamingData && (pr.streamingData.adaptiveFormats || []).find(x => x.itag === +m[1]);
+      if (f && /^audio/.test(f.mimeType || "")) {
+        const codec = /opus/.test(f.mimeType) ? "Opus" : /mp4a/.test(f.mimeType) ? "AAC" : (f.mimeType.split(";")[0].split("/")[1] || "").toUpperCase();
+        const kbps = Math.round((f.averageBitrate || f.bitrate || 0) / 1000), khz = Math.round((+f.audioSampleRate || 0) / 100) / 10;
+        if (kbps && khz) val = { kbps, khz, ch: f.audioChannels || 2, codec };
+      }
+    } catch (e) { }
+    fmtCache = { id: videoId, at: now, val };
+    return val;
+  }
+
   function readState() {
     const v = video();
     const mp = player();
@@ -600,14 +679,18 @@
     const bar = q("ytmusic-player-bar");
 
     let title = (md && md.title) || "";
-    const artist = (md && md.artist) || "";
+    let artist = (md && md.artist) || "";
     const album = (md && md.album) || "";
     let art = "";
     if (md && md.artwork && md.artwork.length) art = md.artwork[md.artwork.length - 1].src || "";
     if (!title && bar) title = txt(bar.querySelector(".title"));
+    let vd = null;
+    try { vd = mp && mp.getVideoData ? mp.getVideoData() : null; } catch (e) { }
+    // Backup: the player's own data when the page does not publish the song
+    if (!title && vd && vd.title) title = vd.title;
+    if (!artist && vd && vd.author) artist = vd.author;
 
-    let videoId = "", list = "", mvt = "", vol = null, muted = false;
-    try { if (mp && mp.getVideoData) videoId = mp.getVideoData().video_id || ""; } catch (e) { }
+    let videoId = (vd && vd.video_id) || "", list = "", mvt = "", vol = null, muted = false;
     try { if (mp && mp.getPlaylistId) list = mp.getPlaylistId() || ""; } catch (e) { }
     if (!list) list = new URLSearchParams(location.search).get("list") || "";
     try { const pr = mp && mp.getPlayerResponse && mp.getPlayerResponse(); mvt = (pr && pr.videoDetails && pr.videoDetails.musicVideoType) || ""; } catch (e) { }
@@ -617,27 +700,35 @@
     let loggedIn = null;
     try { if (window.ytcfg && ytcfg.get) loggedIn = !!ytcfg.get("LOGGED_IN"); } catch (e) { }
 
-    const dur = v && isFinite(v.duration) ? v.duration : 0;
-    const hasTrack = !!(title && v && (dur > 0 || videoId));
+    let dur = v && isFinite(v.duration) ? v.duration : 0;
+    if (!dur) { try { dur = +mp.getDuration() || 0; } catch (e) { } }
+    const hasTrack = !!(title && (v || mp) && (dur > 0 || videoId));
+    if (hasTrack) mark("song", md && md.title ? "ok" : "alt");
+    else if (videoId) mark("song", "fail");
     const av = readAv();
     const shuffleBtn = bar && bar.querySelector(".shuffle");
     const ad = !!(mp && mp.classList && mp.classList.contains("ad-showing"));
     const { year, artistId, albumId } = songLinks(videoId);
     const likeEl = likeRenderer();
+    let curTime = v ? v.currentTime : 0;
+    if (!v) { try { curTime = +mp.getCurrentTime() || 0; } catch (e) { } }
+    let playing = !!(v && !v.paused && !v.ended);
+    if (!v) { try { playing = mp.getPlayerState() === 1; } catch (e) { } }
 
     return {
       ready: !!(bar || q("ytmusic-app")),
       loggedIn, hasTrack,
       title, artist, album, art, videoId, list,
-      playing: !!(v && !v.paused && !v.ended),
-      time: v ? Math.round(v.currentTime * 10) / 10 : 0,
+      playing,
+      time: Math.round(curTime * 10) / 10,
       dur: Math.round(dur * 10) / 10,
       vol, muted,
       repeat: readRepeat(),
       shuffle: !!(shuffleBtn && (shuffleBtn.getAttribute("aria-pressed") === "true" || (bar && bar.hasAttribute("shuffle-on")))),
-      like: likeEl ? (likeEl.getAttribute("like-status") || "INDIFFERENT") : null,
+      like: likeEl && altLike[videoId] == null ? (likeEl.getAttribute("like-status") || "INDIFFERENT") : (altLike[videoId] || (likeEl ? "INDIFFERENT" : null)),
       showVideo: !!(v && v.videoWidth > 0 && (ad || (mvt !== "MUSIC_VIDEO_TYPE_ATV" && av.mode !== "ATV_PREFERRED"))),
       ad, artistId, albumId, year,
+      fmt: audioFmt(mp, videoId),
       avAvail: av.avail,
       videoMode: av.videoMode
     };
@@ -649,8 +740,10 @@
     try { s = readState(); } catch (e) { return; }
     const json = JSON.stringify(s);
     if (json !== lastJson) { lastJson = json; post("S" + json); }
+    const hs = JSON.stringify(health);
+    if (hs !== healthSent) { healthSent = hs; post("h" + hs); }
     const clean = x => String(x || "").replace(/\|/g, "/");
-    const tray = (s.playing ? "1" : "0") + "|" + (s.hasTrack ? clean(s.title) + "|" + clean(s.artist) + "|" + clean(s.art) : "||");
+    const tray = (s.playing ? "1" : "0") + "|" + (s.hasTrack ? clean(s.title) + "|" + clean(s.artist) : "|");
     if (tray !== lastTray) { lastTray = tray; post("T" + tray); }
     const now = Date.now();
     if (s.hasTrack && s.videoId && (now - lastResume > 5000 || s.videoId !== lastId)) {
@@ -699,8 +792,26 @@
       setTimeout(() => { try { player().playVideo(); } catch (e) { if (v) v.play(); } }, 120);
       return;
     }
-    if (click("ytmusic-player-bar #play-pause-button")) return;
-    if (v) { if (v.paused) v.play(); else v.pause(); }
+    if (click("ytmusic-player-bar #play-pause-button")) { mark("play", "ok"); return; }
+    // Backups: the media element, then the player itself
+    mark("play", "alt");
+    if (v) { if (v.paused) v.play(); else v.pause(); return; }
+    try { const mp = player(); if (mp.getPlayerState() === 1) mp.pauseVideo(); else mp.playVideo(); } catch (e) { mark("play", "fail"); }
+  }
+  // Stop, like classic players: pause and go back to the start of the song
+  function stop() {
+    userIntent = true;
+    resumeAt = null;
+    const v = video();
+    try { const mp = player(); if (mp && mp.pauseVideo) mp.pauseVideo(); else if (v) v.pause(); } catch (e) { if (v) v.pause(); }
+    if (v && !v.paused) v.pause();
+    seekTo(0);
+    setTimeout(report, 150);
+  }
+  function skip(dir) {
+    navSeq++; userIntent = true; resumeAt = null;
+    if (click(dir > 0 ? "ytmusic-player-bar .next-button" : "ytmusic-player-bar .previous-button")) { mark("skip", "ok"); return; }
+    try { const mp = player(); if (dir > 0) mp.nextVideo(); else mp.previousVideo(); mark("skip", "alt"); } catch (e) { mark("skip", "fail"); }
   }
 
   // Volume: YouTube only accepts integers; a fractional value is rounded up
@@ -745,7 +856,8 @@
     // before clicking again, so it does not overshoot.
     for (let i = 0; i < 4 && readRepeat() !== target; i++) {
       const before = readRepeat();
-      if (!click("ytmusic-player-bar .repeat")) break;
+      if (!click("ytmusic-player-bar .repeat")) { mark("repeat", "fail"); break; }
+      mark("repeat", "ok");
       let changed = false;
       for (let w = 0; w < 10 && !changed; w++) { await sleep(80); changed = readRepeat() !== before; }
       if (!changed) localRepeat = order[(order.indexOf(before) + 1) % 3];   // no readable attribute: keep count ourselves
@@ -758,11 +870,25 @@
     const all = qa("ytmusic-player-bar ytmusic-like-button-renderer");
     return all.find(e => e.hasAttribute("like-status")) || all[0] || q("ytmusic-like-button-renderer[like-status]") || null;
   }
-  function toggleLike() {
+  // Like / dislike: YouTube's own button, or as a backup its like service. Pressing the active one clears it.
+  async function rate(kind) {
     const lb = likeRenderer();
-    if (!lb) return;
-    const b = lb.querySelector("#button-shape-like button") || lb.querySelector("button.like, .like button, .like") || lb.querySelector("#button-shape-like");
-    if (b) b.click();
+    const sel = kind === "LIKE"
+      ? ["#button-shape-like button", "button.like, .like button, .like", "#button-shape-like"]
+      : ["#button-shape-dislike button", "button.dislike, .dislike button, .dislike", "#button-shape-dislike"];
+    let b = null;
+    for (const s of sel) { b = lb && lb.querySelector(s); if (b) break; }
+    if (b) { b.click(); mark("like", "ok"); return; }
+    const id = currentId();
+    if (!id) return;
+    const now = altLike[id] != null ? altLike[id] : ((lb && lb.getAttribute("like-status")) || "INDIFFERENT");
+    const next = now === kind ? "INDIFFERENT" : kind;
+    try {
+      await innertube(next === "LIKE" ? "like/like" : next === "DISLIKE" ? "like/dislike" : "like/removelike", { target: { videoId: id } }, true);
+      altLike[id] = next;
+      mark("like", "alt");
+    } catch (e) { mark("like", "fail"); }
+    report();
   }
 
   // Song / video switch: one click on YouTube's own button (a second click would switch back).
@@ -770,10 +896,11 @@
   let avLog = [];
   function toggleAv() {
     const av = readAv();
-    if (!av.avail || !av.el) { avLog = [{ t: Date.now(), skip: "unavailable" }]; return; }
+    if (!av.avail || !av.el) { avLog = [{ t: Date.now(), skip: "unavailable" }]; if (!av.el) mark("av", "fail"); return; }
     const want = !av.videoMode;
     const btns = av.el.querySelectorAll("button, tp-yt-paper-button, [role=button]");
-    if (btns.length < 2) { avLog = [{ t: Date.now(), skip: "no-buttons" }]; return; }
+    if (btns.length < 2) { avLog = [{ t: Date.now(), skip: "no-buttons" }]; mark("av", "fail"); return; }
+    mark("av", "ok");
     btns[want ? 1 : 0].click();
     avLog = [{ t: Date.now(), from: av.mode, want: want ? "video" : "song" }];
     setTimeout(() => { const now = readAv(); avLog.push({ t: Date.now(), after: now.mode, ok: now.videoMode === want }); }, 1500);
@@ -784,7 +911,10 @@
     return qa("ytmusic-player-queue ytmusic-player-queue-item").filter(it => !it.closest("#counterpart-renderer"));
   }
   function sendQueue() {
-    const items = queueItems().map((it, i) => {
+    const dom = queueItems();
+    if (!dom.length && currentId()) { sendQueueAlt(); return; }
+    if (dom.length) { mark("queue", "ok"); altQueue = []; }
+    const items = dom.map((it, i) => {
       const img = it.querySelector("img");
       let thumb = img && img.src && !img.src.startsWith("data:") ? img.src : "";
       if (!thumb) {
@@ -804,6 +934,21 @@
     });
     post("Q" + JSON.stringify(items));
   }
+  // Backup queue: when the page's queue cannot be read, ask YouTube Music for the list that is playing
+  async function sendQueueAlt() {
+    try {
+      const mp = player(), videoId = currentId();
+      let list = "";
+      try { list = mp.getPlaylistId() || ""; } catch (e) { }
+      const res = await innertube("next", list ? { videoId, playlistId: list } : { videoId }, true);
+      altQueue = collect(res, "playlistPanelVideoRenderer").filter(r => r.videoId).map(r => ({ v: r.videoId, l: list }));
+      const rows = collect(res, "playlistPanelVideoRenderer").filter(r => r.videoId).map((r, i) => ({
+        i, title: runsText(r.title), artist: runsText(r.shortBylineText), dur: runsText(r.lengthText), thumb: thumbOf(r.thumbnail || {}), sel: r.videoId === videoId
+      }));
+      mark("queue", rows.length ? "alt" : "fail");
+      post("Q" + JSON.stringify(rows));
+    } catch (e) { mark("queue", "fail"); }
+  }
   function itemData(it) {
     const d = it.data || (it.__data && it.__data.data) || (it.polymerController && it.polymerController.data) || null;
     return d && d.playlistPanelVideoRenderer ? d.playlistPanelVideoRenderer : d;
@@ -817,7 +962,17 @@
   }
   function playQueueIndex(i) {
     const it = queueItems()[+i];
-    if (!it) return;
+    if (!it) {
+      // Backup queue: let the player jump to that position, or open that song in its list
+      const alt = altQueue[+i];
+      if (!alt) return;
+      navSeq++; userIntent = true; resumeAt = null; blockAuto = false;
+      try { player().playVideoAt(+i); } catch (e) {
+        try { (q("ytmusic-app") || document.body).dispatchEvent(new CustomEvent("yt-navigate", { bubbles: true, composed: true, detail: { endpoint: { watchEndpoint: { videoId: alt.v, playlistId: alt.l || undefined } } } })); } catch (e2) { }
+      }
+      setTimeout(sendQueue, 1500);
+      return;
+    }
     const seq = ++navSeq;
     userIntent = true;
     resumeAt = null;
@@ -946,6 +1101,7 @@
       const res = await innertube("search", body, true);
       const list = findKey(res, "tabbedSearchResultsRenderer") || res;
       const sl = findKey(list, "sectionListRenderer");
+      let flat = null;
       for (const c of (sl && sl.contents) || []) {
         if (c.musicCardShelfRenderer) {
           const r = c.musicCardShelfRenderer;
@@ -959,8 +1115,20 @@
           const r = c.musicShelfRenderer;
           const items = (r.contents || []).map(x => x.musicResponsiveListItemRenderer).filter(Boolean).map(listItem).filter(x => x.title && x.t);
           if (items.length) out.sections.push({ title: runsText(r.title), items });
+        } else if (c.itemSectionRenderer) {
+          // Since late 2026 the unfiltered search is one flat list (songs, albums, artists... mixed by relevance),
+          // one result per section: join consecutive ones into a single list without a title
+          const items = collect(c.itemSectionRenderer.contents || [], "musicResponsiveListItemRenderer").map(listItem).filter(x => x.title && x.t);
+          if (!items.length) continue;
+          if (!flat) { flat = { title: "", items: [] }; out.sections.push(flat); }
+          flat.items.push(...items);
         }
       }
+      // Backup: YouTube changed the layout of the results; show every song, album or artist found in them
+      if (!out.sections.length) {
+        out.sections = anyItems(res);
+        if (out.sections.length) mark("search", "alt");
+      } else mark("search", "ok");
     } catch (e) {
       out.error = String(e && e.message || e);
     }
@@ -1013,6 +1181,15 @@
   // Album, artist or playlist page.
   // YouTube's "Shuffle all" row: plays a whole list, has no song of its own and no page to open
   const isShuffleRow = x => !!(x.t && !x.t.v && x.t.l && !x.b && !x.dur);
+  // Backup reader for any answer whose layout Michiamp does not know: every song row and every card in it
+  function anyItems(res) {
+    const rows = collect(res, "musicResponsiveListItemRenderer").map(listItem).filter(x => x.title && (x.t || x.b) && !isShuffleRow(x));
+    const cards = collect(res, "musicTwoRowItemRenderer").map(twoRowItem).filter(x => x.title && (x.t || x.b));
+    const out = [];
+    if (rows.length) out.push({ title: "", items: rows });
+    if (cards.length) out.push({ title: "", items: cards, cards: true });
+    return out;
+  }
   async function browsePage(id) {
     const out = { id, header: null, sections: [] };
     try {
@@ -1047,6 +1224,10 @@
           }
         }
       }
+      if (!out.sections.length) {
+        out.sections = anyItems(res);
+        if (out.sections.length) mark("pages", "alt");
+      } else mark("pages", "ok");
       // Page without a "play" button in its header: use the "Shuffle all" list or the first song's list
       const first = out.sections.length && out.sections[0].items.find(x => x.t && x.t.l);
       const play = shuffleAll ? { l: shuffleAll } : (first ? { l: first.t.l } : null);
@@ -1074,6 +1255,144 @@
       out.error = String(e && e.message || e);
     }
     post("U" + JSON.stringify(out));
+  }
+
+  // ------------------------------------------------------------ Playlists of the YouTube Music account
+  // Same calls YouTube Music makes for "Save to playlist", "New playlist" and its playlist editor. Each request
+  // from Michiamp carries a number (rq) and gets one "a" answer: { rq, ok, ... } or { rq, ok: false, error }.
+  const PRIVACY = ["PRIVATE", "UNLISTED", "PUBLIC"];
+  const privacyOf = s => { const m = /(PRIVATE|UNLISTED|PUBLIC)/.exec(String(s || "")); return m ? m[1] : ""; };
+  const plId = id => String(id || "").replace(/^VL/, "");
+  async function editPlaylist(id, actions) {
+    const res = await innertube("browse/edit_playlist", { playlistId: plId(id), actions }, true);
+    if (!res || res.status !== "STATUS_SUCCEEDED") throw new Error((res && res.status) || "edit failed");
+    return res;
+  }
+  // The user's own playlists (the ones that can be edited). has: whether they already have the songs
+  // (ALL / SOME / NONE), like the check marks of YouTube Music's dialog.
+  async function myPlaylists(videoIds, full) {
+    let lists = [], primary = false;
+    try {
+      const res = await innertube("playlist/get_add_to_playlist", { videoIds: videoIds || [], excludeWatchLater: true }, true);
+      primary = !!findKey(res, "addToPlaylistRenderer");
+      lists = collect(res, "playlistAddToOptionRenderer").map(r => ({
+        id: plId(r.playlistId), title: runsText(r.title), privacy: privacyOf(findKey(r, "iconType")),
+        has: r.containsSelectedVideos || ""   // YouTube Music stopped sending it (Dec 2026): "" = not known
+      })).filter(x => x.id && x.title && x.id !== "LM");   // "Liked music" is changed with the like button
+    } catch (e) { }
+    let lib = [], libOk = false;
+    if (full || !primary) {
+      // The library adds covers and song counts; it is also the backup when the dialog's list did not come
+      try {
+        const res = await innertube("browse", { browseId: LIBRARY.playlists }, true);
+        libOk = true;
+        lib = libItems(res).map(x => ({ id: plId(x.b || (x.t && x.t.l)), title: x.title, sub: x.sub, thumb: x.thumb }))
+          .filter(x => /^PL/.test(x.id));
+        // The user's own playlists are the ones YouTube offers to delete (in their ⋮ menu)
+        const own = new Set(collect(res, "musicTwoRowItemRenderer").filter(r => /deletePlaylistEndpoint|"DELETE"/.test(JSON.stringify(r.menu || {})))
+          .map(r => plId(browseIdOf(r))));
+        if (own.size) lib = lib.filter(x => own.has(x.id));
+      } catch (e) { }
+    }
+    if (primary) {
+      mark("playlists", "ok");
+      for (const l of lists) { const m = lib.find(x => x.id === l.id); if (m) { l.thumb = m.thumb; l.sub = m.sub; } }
+      return { lists, alt: false };
+    }
+    // Backup: the library does not say which playlists are the user's own; others' can fail when edited
+    if (libOk) { if (videoIds && videoIds.length) mark("playlists", "alt"); return { lists: lib.map(x => Object.assign({ has: "" }, x)), alt: true }; }
+    mark("playlists", "fail");
+    throw new Error("no playlists");
+  }
+  // Every song of a playlist, with the id YouTube gives each entry (needed to move or remove it)
+  async function playlistItems(id) {
+    const out = { id: plId(id), title: "", sub: "", items: [] };
+    let res = await innertube("browse", { browseId: "VL" + plId(id) }, true);
+    const hdr = findKey(res, "musicResponsiveHeaderRenderer") || findKey(res, "musicDetailHeaderRenderer") || findKey(res, "musicEditablePlaylistDetailHeaderRenderer");
+    if (hdr) {
+      out.title = runsText(hdr.title || findKey(hdr, "title"));
+      out.sub = [runsText(hdr.subtitle), runsText(hdr.secondSubtitle)].filter(Boolean).join(" • ");
+    }
+    out.privacy = privacyOf(JSON.stringify(findKey(res, "privacy") || findKey(res, "privacyStatus") || ""));
+    const seen = new Set();
+    // Only the playlist's own entries: they carry the id of the entry (playlistSetVideoId). The page also has
+    // a "Suggestions" shelf below, whose songs do not.
+    const take = r => {
+      const rows = collect(r, "musicResponsiveListItemRenderer");
+      let n = 0;
+      for (const x of rows) {
+        const d = x.playlistItemData || {}, it = listItem(x);
+        const v = d.videoId || (it.t && it.t.v);
+        if (!v || !it.title || !d.playlistSetVideoId) continue;
+        const key = d.playlistSetVideoId;
+        if (seen.has(key)) continue;
+        seen.add(key); n++;
+        const cols = (x.flexColumns || []).map(c => runsText(c.musicResponsiveListItemFlexColumnRenderer && c.musicResponsiveListItemFlexColumnRenderer.text));
+        out.items.push({ v, set: d.playlistSetVideoId, title: it.title, artist: cols[1] || "", thumb: it.thumb, dur: it.dur });
+      }
+      return n;
+    };
+    take(res);
+    // The next page of the playlist's own shelf (not of the suggestions)
+    const shelf = findKey(res, "musicPlaylistShelfRenderer");
+    for (let page = 1, next = nextPage(shelf || res); next && page < 60; page++, next = nextPage(res)) {
+      res = await innertube("browse", next.body, true, next.query);
+      if (!take(res)) break;
+    }
+    return out;
+  }
+  async function playlistOp(json) {
+    let o;
+    try { o = JSON.parse(json); } catch (e) { return; }
+    const out = { rq: o.rq, op: o.op, ok: true };
+    const ids = (Array.isArray(o.videoIds) ? o.videoIds : []).filter(v => /^[\w-]{6,20}$/.test(v));
+    try {
+      switch (o.op) {
+        case "lists": Object.assign(out, await myPlaylists(ids, !!o.full)); break;
+        case "items": out.list = await playlistItems(o.id); break;
+        case "create": {
+          const privacy = PRIVACY.indexOf(o.privacy) >= 0 ? o.privacy : "PRIVATE";
+          const res = await innertube("playlist/create", { title: String(o.title || "").slice(0, 150), description: "", privacyStatus: privacy, videoIds: ids }, true);
+          if (!res || !res.playlistId) throw new Error("create failed");
+          out.id = plId(res.playlistId); out.added = ids.length;
+          break;
+        }
+        case "add": {
+          // Like YouTube Music: it checks for songs already in the playlist itself (it also knows that a music
+          // video and its song are the same track). Only one song: "already there". Several with some already
+          // there: added again telling it to drop the repeated ones (its "Skip duplicates" button).
+          out.added = 0; out.dup = 0;
+          for (let i = 0; i < ids.length; i += 50) {
+            const part = ids.slice(i, i + 50);
+            const acts = opt => part.map(v => ({ action: "ACTION_ADD_VIDEO", addedVideoId: v, dedupeOption: opt }));
+            const res = await innertube("browse/edit_playlist", { playlistId: plId(o.id), actions: acts("DEDUPE_OPTION_CHECK") }, true);
+            if (res && res.status === "STATUS_SUCCEEDED") { out.added += part.length; continue; }
+            if (part.length === 1 && !findKey(res, "confirmDialogEndpoint")) { out.dup++; continue; }
+            await editPlaylist(o.id, acts("DEDUPE_OPTION_DROP_DUPLICATE"));
+            out.skipped = true;
+          }
+          break;
+        }
+        case "rename": await editPlaylist(o.id, [{ action: "ACTION_SET_PLAYLIST_NAME", playlistName: String(o.title || "").slice(0, 150) }]); break;
+        case "privacy":
+          if (PRIVACY.indexOf(o.privacy) < 0) throw new Error("bad privacy");
+          await editPlaylist(o.id, [{ action: "ACTION_SET_PLAYLIST_PRIVACY", playlistPrivacy: o.privacy }]);
+          break;
+        case "remove": await editPlaylist(o.id, [{ action: "ACTION_REMOVE_VIDEO", setVideoId: o.set, removedVideoId: o.v }]); break;
+        case "move": {
+          const a = { action: "ACTION_MOVE_VIDEO_BEFORE", setVideoId: o.set };
+          if (o.before) a.movedSetVideoIdSuccessor = o.before;   // none: to the end
+          await editPlaylist(o.id, [a]);
+          break;
+        }
+        case "delete": await innertube("playlist/delete", { playlistId: plId(o.id) }, true); break;
+        default: throw new Error("unknown op");
+      }
+    } catch (e) {
+      out.ok = false;
+      out.error = String(e && e.message || e);
+    }
+    post("a" + JSON.stringify(out));
   }
 
   // Local list mode: Michiamp decides what plays next; if YouTube starts another song
@@ -1150,6 +1469,7 @@
       state: (() => { try { return readState(); } catch (e) { return String(e); } })(),
       audio: actx ? actx.state : "no-graph",
       avLog,
+      health,
       media: v ? { paused: v.paused, readyState: v.readyState, time: v.currentTime, volume: v.volume, w: v.videoWidth } : null,
       barAttrs: bar ? Array.from(bar.attributes).map(a => a.name + "=" + a.value) : null,
       playerAttrs: pl ? Array.from(pl.attributes).map(a => a.name + "=" + a.value) : null,
@@ -1205,16 +1525,18 @@
         case "playPause": playPause(); break;
         case "pause": { const v = video(); if (v && !v.paused) playPause(); break; }
         case "colors": { const c = String(arg || "").split(","); if (c[3] && document.documentElement) document.documentElement.style.setProperty("--mb-accent", c[3]); break; }
-        case "next": navSeq++; userIntent = true; resumeAt = null; if (!click("ytmusic-player-bar .next-button")) { try { player().nextVideo(); } catch (e) { } } break;
-        case "prev": navSeq++; userIntent = true; resumeAt = null; if (!click("ytmusic-player-bar .previous-button")) { try { player().previousVideo(); } catch (e) { } } break;
+        case "next": skip(1); break;
+        case "prev": skip(-1); break;
+        case "stop": stop(); break;
         case "seek": if (resumeAt != null) resumeAt = +arg; else seekTo(arg); break;
         case "vol": setVolume(arg); break;
         case "mute": toggleMute(); break;
         case "osd": showOsd(arg); break;
         case "flash": flashPlay(arg === "1"); break;
-        case "shuffle": click("ytmusic-player-bar .shuffle"); setTimeout(sendQueue, 900); break;
+        case "shuffle": mark("shuffle", click("ytmusic-player-bar .shuffle") ? "ok" : "fail"); setTimeout(sendQueue, 900); break;
         case "repeat": setRepeat(arg); break;
-        case "like": toggleLike(); break;
+        case "like": rate("LIKE"); break;
+        case "dislike": rate("DISLIKE"); break;
         case "av": toggleAv(); break;
         case "view": setView(arg); break;
         case "eq": setEq(arg); break;
@@ -1232,6 +1554,7 @@
         case "diag": diag(); break;
         case "browse": browsePage(arg); break;
         case "queueData": queueData(); break;
+        case "pl": playlistOp(arg); break;
         case "local": localMode = arg === "1"; if (!localMode) blockAuto = false; break;
       }
       setTimeout(report, 150);

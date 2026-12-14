@@ -34,21 +34,27 @@ YouTube Music account (Premium works too: no ads).
 
 ## Features
 
-- **Compact player bar** with artwork, title, artist, album and year, progress and volume. Opens in about a second.
-- **System tray**: right-click the tray icon for a mini player with controls and a draggable progress bar. Optionally,
-  Michiamp keeps playing in the tray when you close the window (Settings).
+- **Compact player bar** with artwork, title, artist, album and year, progress, volume, a Stop button and the audio format
+  (kbps / kHz) of the song. Opens in about a second.
+- **System tray**: left-click shows or hides the window, right-click opens a menu with play / pause, stop, previous and next.
+  Optionally, Michiamp keeps playing in the tray when you close the window (Settings).
+- **Windows taskbar**: the song in the window title, previous / play / stop / next buttons under the window preview,
+  and the song progress on its icon.
 - **Mini player (Ctrl+M)**: a tiny bar you can place anywhere; works with *Always on top*.
 - **Snapping**: the window sticks to screen edges and corners, at any size; the window never gets so narrow that controls disappear, and while resizing it sticks to that minimum width and to the ideal height of each panel. It keeps the same size when moved between monitors with different scaling.
 - **Search** with filters (songs, videos, albums, artists, playlists) and album/artist/playlist pages inside the app.
 - **Library**: with an empty search box, your YouTube Music playlists, liked songs, albums and artists, plus your own uploads (songs, albums, artists) with a quick filter.
-- **Queue** and **local lists**: Winamp-style playlists saved on your PC (separate from your YouTube Music playlists).
+- **Queue** and **playlists of your YouTube Music account**: save songs with the + button, and a Winamp-style editor to move, remove, rename, change privacy or delete. Signed out,
+  local lists saved on your PC, which you can upload to your account later.
 - **Lyrics** from YouTube Music.
-- **10-band equalizer** with presets, plus **L/R balance**.
+- **10-band equalizer** with presets, your own presets (load / save / delete) and **AUTO** (an equalizer saved per song,
+  album or artist), plus **L/R balance**.
 - **Visualizer** over the artwork (click to switch bars / thin lines / wave / off) with Winamp-style falling peaks.
-- **Full screen visualizer** with 11 effects: bars, thin lines, oscilloscope, mirror, circle, landscape,
-  pulses, LED equalizer, black hole, particle flow and interstellar.
+- **Full screen visualizer** with 12 effects: bars, thin lines, oscilloscope, mirror, circle, landscape,
+  pulses, LED equalizer, black hole, gravity assist, particle flow and interstellar.
 - **Video**: thumbnail over the artwork, full screen with controls and **captions (CC)** when the video has them.
-- **Full screen controls**: seek bar, volume (slider, mouse wheel or ↑ ↓) with an on-screen percentage.
+- **Full screen controls** like YouTube Music's: seek bar, stop, the song with like / dislike, a ⋮ menu (song radio,
+  save to playlist, liked songs, album, artist, lyrics, share, video quality), repeat and shuffle keys, volume (slider, mouse wheel or ↑ ↓) with an on-screen percentage.
 - **11 themes** (Default, Classic Amp, Modern Amp, Inferno, Hazard Suit, Circuit, Retro 98, Blue Sky, Glass,
   Nord, Synthwave) + light/dark/system mode, and you can **create your own** with a simple CSS file.
 - **Global media keys**, start with Windows, interface sizes from 100 % to 200 %.
@@ -98,13 +104,14 @@ part of Windows 11. You do not need to install .NET.
 | Key | Action |
 |---|---|
 | Space | Play / pause |
+| J | Jump to a song in the queue |
 | ← / → | Back / forward 5 s |
 | Shift + ← / → | Previous / next song |
 | ↑ / ↓ | Volume ±1 % (Shift: ±5 %) |
 | M | Mute |
 | S / R | Shuffle / repeat (off → all → one) |
 | V | Audio / video |
-| F · Alt+Enter | Full screen |
+| F · Alt+Enter | Full screen (double click inside it to leave) |
 | Ctrl + M | Mini player |
 | Ctrl + A | Always on top |
 | Ctrl + O | Settings |
@@ -130,8 +137,9 @@ See [`src/web/themes`](src/web/themes) for more elaborate examples.
 **Where is my data?** Settings, local lists and themes are in `%APPDATA%\Michiamp`; the YouTube Music session and
 cache are in `%LOCALAPPDATA%\Michiamp`. Nothing is sent anywhere except to YouTube Music itself.
 
-**Are local lists stored in my YouTube account?** No. They only live on your PC (`playlists.json`). Your YouTube Music
-library appears separately, in Search with an empty search box.
+**Where are my playlists saved?** When you are signed in, in your YouTube Music account (the same playlists you see
+on YouTube Music). Signed out, Michiamp uses local lists that only live on your PC (`playlists.json`); Queue (P) →
+Playlists has a button to upload each one to your account.
 
 **Something stopped working.** YouTube sometimes changes its site. Try **Settings → Troubleshooting → Reload YouTube
 Music** (F5). If it still fails, press **Ctrl + Shift + F12** to save a diagnostics file to your Desktop and attach it

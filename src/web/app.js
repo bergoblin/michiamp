@@ -6,6 +6,8 @@
   const post = m => { if (wv) wv.postMessage(m); else console.log("[post]", m); };
   const t = k => i18n.t(k);
   const tf = (k, s, n) => t(k).replace("%s", s == null ? "" : s).replace("%n", n == null ? "" : n);
+  // Text for searching: no case and no accents
+  const normText = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const store = {
     get(k, d) { try { const v = localStorage.getItem("mb." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem("mb." + k, JSON.stringify(v)); } catch (e) { } }
@@ -52,6 +54,7 @@
     nav: [],             // open pages (album, artist, playlist)
     lists: [],           // local lists
     openList: null,
+    pl: { lists: null, loading: false, error: false, at: 0, openId: "", open: null },   // playlists of the account
     local: null,         // { id, order, pos } of the local list being played
     localOpts: store.get("localOpts", { shuffle: false, repeat: "NONE" }),
     localAt: 0,
@@ -91,7 +94,6 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, 1300);
   };
-  const flash = el => { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); };
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
   /** State to display: the live one if there is a song, otherwise the previous session (paused). */
@@ -109,10 +111,13 @@
   const clean = x => String(x == null ? "" : x).replace(/[\t\n\r]/g, " ");
   function nativeMenu(anchor, items, onPick, below) {
     const r = anchor.getBoundingClientRect();
+    nativeMenuAt(r.left, below === false ? r.top : r.bottom + 2, items, onPick, below === false);
+  }
+  // up: the menu opens above the point (for controls at the bottom of the screen)
+  function nativeMenuAt(x, y, items, onPick, up) {
     const tag = "m" + (++tagSeq);
     pending[tag] = onPick;
-    const y = below === false ? r.top : r.bottom + 2;
-    const lines = [`${Math.round(r.left)},${Math.round(y)},${tag}`]
+    const lines = [`${Math.round(x)},${Math.round(y)},${tag}${up ? ",up" : ""}`]
       .concat(items.map(it => `${it.level || 0}\t${it.id || ""}\t${it.flags || ""}\t${clean(it.label)}`));
     post("nmenu:" + lines.join("\n"));
   }
@@ -183,15 +188,16 @@
     $("playUse").setAttribute("href", d && d.playing ? "#i-pause" : "#i-play");
 
     const rep = S.local ? S.localOpts.repeat : ((st && st.repeat) || "NONE");
-    $("repeatUse").setAttribute("href", rep === "ONE" ? "#i-repeat1" : "#i-repeat");
-    $("repeatBtn").classList.toggle("on", rep !== "NONE");
+    setKey($("repeatBtn"), rep === "ALL", rep === "ONE");
     $("repeatBtn").title = t(rep === "ONE" ? "repeatOne" : rep === "ALL" ? "repeatAll" : "repeatOff");
-    $("shuffleBtn").classList.toggle("on", S.local ? S.localOpts.shuffle : !!(st && st.shuffle));
+    setKey($("shuffleBtn"), S.local ? S.localOpts.shuffle : !!(st && st.shuffle), false);
 
     const like = st && st.like;
-    $("likeBtn").hidden = !(st && st.hasTrack && like != null && st.loggedIn !== false);
+    $("rateBtns").hidden = !(st && st.hasTrack && like != null && st.loggedIn !== false);
     $("likeUse").setAttribute("href", like === "LIKE" ? "#i-like" : "#i-like-o");
     $("likeBtn").classList.toggle("on", like === "LIKE");
+    $("dislikeUse").setAttribute("href", like === "DISLIKE" ? "#i-dislike" : "#i-dislike-o");
+    $("dislikeBtn").classList.toggle("on", like === "DISLIKE");
     renderFsInfo();
     $("addBtn").hidden = !(d && d.hasTrack && d.videoId);
 
@@ -258,6 +264,7 @@
       const dur = d.dur || 0, cur = currentTime();
       $("cur").textContent = fmt(cur);
       $("dur").textContent = S.remaining && dur ? "-" + fmt(dur - cur) : fmt(dur);
+      renderFmt();
       const seek = $("seek");
       seek.value = dur ? Math.round(cur / dur * 1000) : 0;
       setFill(seek);
@@ -333,8 +340,14 @@
     if (!b) return;
     const a = b.dataset.fs;
     if (a === "pp") playPause(); else if (a === "next") doNext(); else if (a === "prev") doPrev(); else if (a === "exit") post("fs:0");
+    else if (a === "stop") doStop();
     else if (a === "mute") toggleMute();
     else if (a === "like") toggleLike();
+    else if (a === "dislike") toggleDislike();
+    else if (a === "repeat") cycleRepeat();
+    else if (a === "shuffle") shuffle();
+    else if (a === "av") toggleAv();
+    else if (a === "more") { const r = b.getBoundingClientRect(); moreMenu(r.left, r.top, false); }
     else if (a === "mode") toggleFxMenu();
   });
   $("fxMenu").addEventListener("click", e => {
@@ -358,7 +371,7 @@
 
   // Report the minimum window width that shows every control (the window cannot get narrower).
   // If the controls still do not fit (e.g. while the minimum is being applied), hide them by priority.
-  const FIT_ORDER = ["balance", "likeBtn", "addBtn"];
+  const FIT_ORDER = ["balance", "stopBtn", "rateBtns", "addBtn"];
   let lastMinW = 0;
   function fitCtrl() {
     const ctrl = $("ctrl");
@@ -367,7 +380,7 @@
     const cw = ctrl.clientWidth;
     if (cw > 0) {
       // Measure with every optional button counted, so the minimum stays the same for songs, videos and no track
-      const opt = ["avBtn", "likeBtn", "addBtn"].map(id => [$(id), $(id).hidden]);
+      const opt = ["avBtn", "rateBtns", "addBtn"].map(id => [$(id), $(id).hidden]);
       opt.forEach(([b]) => { b.hidden = false; });
       ctrl.style.width = "max-content";
       const need = ctrl.offsetWidth;
@@ -392,9 +405,9 @@
   const VIZ_MODES = ["bars", "fine", "wave", "off"];
   const viz = { vals: [], peaks: [], pv: [], hold: [], t: 0, mode: "b", wave: null };
   // Full screen effects and which audio data each one requests from the bridge
-  const FS_MODES = ["bars", "fine", "scope", "mirror", "radial", "area", "ripple", "led", "blackhole", "flow", "warp"];
-  const DATA_OF = { bars: "bars", fine: "fine", wave: "wave", scope: "wave", mirror: "fine", radial: "fine", area: "fine", ripple: "bars", led: "bars", blackhole: "fine", flow: "bars", warp: "bars", off: "bars" };
-  const MODE_NAME = { bars: "mBars", fine: "mFine", scope: "mScope", mirror: "mMirror", radial: "mRadial", area: "mArea", ripple: "mRipple", led: "mLed", blackhole: "mBlackhole", flow: "mFlow", warp: "mWarp" };
+  const FS_MODES = ["bars", "fine", "scope", "mirror", "radial", "area", "ripple", "led", "blackhole", "slingshot", "flow", "warp"];
+  const DATA_OF = { bars: "bars", fine: "fine", wave: "wave", scope: "wave", mirror: "fine", radial: "fine", area: "fine", ripple: "bars", led: "bars", blackhole: "fine", slingshot: "fine", flow: "bars", warp: "bars", off: "bars" };
+  const MODE_NAME = { bars: "mBars", fine: "mFine", scope: "mScope", mirror: "mMirror", radial: "mRadial", area: "mArea", ripple: "mRipple", led: "mLed", blackhole: "mBlackhole", slingshot: "mSlingshot", flow: "mFlow", warp: "mWarp" };
   const fsVizOn = () => S.fs && S.fsKind === "viz";
   const vizStyle = big => (big ? S.fsVizMode : S.vizMode);
   function syncVizData(force) {
@@ -405,7 +418,7 @@
     if (FS_MODES.indexOf(m) < 0) m = "bars";
     S.fsVizMode = m;
     store.set("fsVizMode", m);
-    viz.rings = []; viz.parts = null; viz.stars = null; viz.hist = null;
+    viz.rings = []; viz.parts = null; viz.stars = null; viz.hist = null; viz.debris = null;
     syncVizData();
     $("fsModeName").textContent = t(MODE_NAME[m]);
     renderFxMenu();
@@ -753,6 +766,270 @@
       g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     },
 
+    // Gravity assist: a black hole seen almost edge-on, whose gravity bends the light of the far side of its
+    // disk over and under the shadow, and a ship that is captured by it and fights its way out. The beat drives
+    // the disk, the light ring, the flash and ripples, and the ship's engine.
+    slingshot(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
+      const n = vals.length, cx = W / 2, cy = H * 0.47, base = Math.min(W, H);
+      const energy = vals.reduce((x, y) => x + y, 0) / n;
+      const treble = vals.slice(Math.floor(n * 0.66)).reduce((x, y) => x + y, 0) / Math.max(1, n - Math.floor(n * 0.66));
+      // Beat: the bass jumps clearly above its recent average (kick drum, bass hits)
+      viz.bAvg = viz.bAvg == null ? bass : viz.bAvg + (bass - viz.bAvg) * Math.min(1, dt * 3);
+      viz.kick = Math.max(0, (viz.kick || 0) - dt * 3.2);
+      viz.since = (viz.since || 0) + dt;
+      if (bass > 0.2 && bass > viz.bAvg * 1.3 + 0.04 && viz.since > 0.22) {
+        viz.kick = 1; viz.since = 0;
+        (viz.rings = viz.rings || []).push({ t: 0 });
+      }
+      const kick = viz.kick;
+      const Rs = base * 0.085 * (1 + kick * 0.04), r1 = Rs * 1.6, r2 = Rs * 4.4, tilt = 0.1;
+      if (!viz.parts) {
+        viz.parts = [];
+        for (let i = 0; i < 1100; i++) viz.parts.push({ a: rnd(0, Math.PI * 2), u: Math.pow(Math.random(), 1.4), s: rnd(0.8, 1.2), b: i % n });
+        viz.stars = [];
+        for (let i = 0; i < 260; i++) viz.stars.push({ x: Math.random(), y: Math.random(), z: rnd(0.4, 1.6), p: rnd(0, 6.3) });
+        viz.ship = null; viz.shipWait = 1.2;
+      }
+      // Ship: simulated in units of the shadow radius, on an orbit plane tilted toward us. It falls in and the
+      // black hole captures it on a tight orbit. From the next close pass it fights its way out: the first
+      // strap-on booster burns at the close passes until the orbit has grown, and is dropped; then the second
+      // one, and when it is dropped too the main engine keeps burning until the ship breaks free. Dropped
+      // boosters spiral into the black hole. About a minute per attempt; the engines follow the beat.
+      const apoOf = o => {
+        const rr = Math.hypot(o.x, o.z), E = (o.vx * o.vx + o.vz * o.vz) / 2 - o.GM / rr;
+        if (E >= 0) return Infinity;
+        const a = -o.GM / (2 * E), hm = o.x * o.vz - o.z * o.vx;
+        return a * (1 + Math.sqrt(Math.max(0, 1 - hm * hm / (o.GM * a))));
+      };
+      if (!viz.ship) {
+        viz.shipWait = (viz.shipWait == null ? 1 : viz.shipWait) - dt;
+        if (viz.shipWait <= 0) {
+          const side = Math.random() < 0.5 ? 1 : -1, a0 = rnd(0, Math.PI * 2), r0 = 11, rp = rnd(2.3, 2.6);
+          const ac = (6 + rp) / 2, GM = ac * ac * ac * Math.pow(Math.PI * 2 / 7, 2);   // captured orbit: about 7 s per turn
+          const vapo = Math.sqrt(2 * GM * rp / (r0 * (r0 + rp)));
+          viz.ship = { GM, x: Math.cos(a0) * r0, z: Math.sin(a0) * r0, vx: -Math.sin(a0) * side * vapo, vz: Math.cos(a0) * side * vapo,
+                       phase: 0, peri: 0, hold: 0, prevR: r0, prevDr: -1, t: 0, spin: rnd(0, 6.3), main: 0, boost: 0, boosters: 2, trail: [] };
+          viz.debris = [];
+        }
+      }
+      const sh = viz.ship;
+      if (sh) {
+        const GM = sh.GM, h = Math.min(0.05, dt) / 4, r0 = Math.hypot(sh.x, sh.z);
+        const burning = sh.phase === 2 && !sh.hold && (r0 < 4.5 || sh.boosters === 0);
+        const firing = burning && sh.boosters > 0;
+        for (let k = 0; k < 4; k++) {
+          const r = Math.hypot(sh.x, sh.z), sp = Math.hypot(sh.vx, sh.vz) || 1;
+          let ax = -GM * sh.x / (r * r * r), az = -GM * sh.z / (r * r * r);
+          if (burning) { const T = 0.2 * (0.75 + kick * 0.5); ax += T * sh.vx / sp; az += T * sh.vz / sp; }
+          sh.vx += ax * h; sh.vz += az * h; sh.x += sh.vx * h; sh.z += sh.vz * h;
+        }
+        sh.t += dt;
+        const r = Math.hypot(sh.x, sh.z), dr = r - sh.prevR, sp = Math.hypot(sh.vx, sh.vz);
+        if (sh.t > 0.5 && dr > 0 && sh.prevDr <= 0) {                        // closest point passed
+          sh.peri++;
+          if (sh.peri === 1) {                                              // captured: the orbit shrinks
+            const want = Math.sqrt(2 * GM * 6 / (r * (6 + r)));
+            sh.vx *= want / sp; sh.vz *= want / sp; sh.phase = 1; viz.kick = 1;
+          } else if (sh.peri === 2) sh.phase = 2;
+          else if (sh.hold === 1) sh.hold = 0;
+        }
+        if (dr < 0 && sh.prevDr >= 0 && sh.hold === 2) sh.hold = 1;         // farthest point passed
+        sh.prevR = r; sh.prevDr = dr; sh.r = r;
+        // A booster is dropped when the orbit it was raising is big enough
+        if (firing && apoOf(sh) >= (sh.boosters === 2 ? 7.6 : 9.6)) {
+          const i = 2 - sh.boosters, nx = -sh.vz / sp, nz = sh.vx / sp, sd = i === 0 ? 1 : -1;
+          viz.debris.push({ x: sh.x + nx * 0.15 * sd, z: sh.z + nz * 0.15 * sd, vx: sh.vx * 0.97 + nx * 0.25 * sd, vz: sh.vz * 0.97 + nz * 0.25 * sd,
+                            rot: 0, rs: rnd(1.5, 3) * sd, t: 0 });
+          sh.boosters--;
+          if (sh.boosters === 1) sh.hold = 2;                               // coast once around before the next booster
+          viz.kick = 1;                                                     // the drop shakes the ship and flares like a beat
+        }
+        if (burning && sh.boosters === 0 && sp * sp / 2 - GM / r > 0) sh.phase = 3;
+        // Engine power: idle while falling, fighting in bursts on the beat while captured, full while burning
+        const wantMain = sh.phase === 0 ? 0.05 : sh.phase === 1 || !burning ? 0.2 + kick * 0.7 : 0.75 + kick * 0.25;
+        const wantBoost = firing ? 0.85 + kick * 0.35 : 0;
+        sh.main += (wantMain - sh.main) * Math.min(1, dt * 8);
+        sh.boost += (wantBoost - sh.boost) * Math.min(1, dt * 10);
+        sh.spin += dt * 1.6;                                               // the wheel turns all the time (artificial gravity)
+        sh.trail.push([sh.x, sh.z, Math.min(1, sh.main * 0.6 + sh.boost)]);
+        if (sh.trail.length > 320) sh.trail.shift();
+        if ((sh.phase === 3 && r > 12) || sh.t > 120) { viz.ship = null; viz.shipWait = rnd(2, 4); }
+      }
+      // Dropped boosters: no engine and a little drag, so they spiral in and are swallowed
+      viz.debris = (viz.debris || []).filter(d => {
+        const GM = sh ? sh.GM : 50, h = Math.min(0.05, dt) / 4;
+        for (let k = 0; k < 4; k++) {
+          const r = Math.hypot(d.x, d.z);
+          d.vx += (-GM * d.x / (r * r * r) - d.vx * 0.25) * h; d.vz += (-GM * d.z / (r * r * r) - d.vz * 0.25) * h;
+          d.x += d.vx * h; d.z += d.vz * h;
+        }
+        d.t += dt; d.rot += dt * d.rs; d.r = Math.hypot(d.x, d.z);
+        if (d.r < 1.05) { (viz.rings = viz.rings || []).push({ t: 0.7 }); return false; }
+        return d.t < 40;
+      });
+      const proj = (x, z) => [cx + x * Rs, cy + z * Rs * 0.34];
+      // back = true draws what is behind the black hole (before its shadow), false what is in front
+      const drawShip = back => {
+        const s2 = viz.ship;
+        const L = base * 0.05;
+        // Dropped boosters, tumbling
+        for (const d of viz.debris || []) {
+          if ((d.z < 0) !== back) continue;
+          const [x, y] = proj(d.x, d.z), sc = Math.max(0.4, Math.min(1, (d.r - 1) / 1.5));
+          g.save(); g.translate(x, y); g.rotate(d.rot); g.scale(sc, sc);
+          g.globalAlpha = Math.min(1, 0.4 + sc * 0.6);
+          g.fillStyle = "#c9ced9"; g.strokeStyle = "#6b7385"; g.lineWidth = 1 * dpr;
+          g.fillRect(-L * 0.3, -L * 0.06, L * 0.6, L * 0.12); g.strokeRect(-L * 0.3, -L * 0.06, L * 0.6, L * 0.12);
+          g.restore();
+        }
+        g.globalAlpha = 1;
+        if (!s2) return;
+        const fade = Math.min(1, s2.t / 0.8) * (s2.phase === 3 ? Math.max(0, Math.min(1, (12 - s2.r) / 2)) : 1);
+        g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+        const tr = s2.trail;
+        for (let i = 1; i < tr.length; i++) {
+          const zz = (tr[i][1] + tr[i - 1][1]) / 2;
+          if ((zz < 0) !== back) continue;
+          const [ax2, ay2] = proj(tr[i - 1][0], tr[i - 1][1]), [bx2, by2] = proj(tr[i][0], tr[i][1]), f = i / tr.length, th = tr[i][2];
+          g.globalAlpha = fade * f * Math.min(1, 0.1 + th * 0.55);
+          g.strokeStyle = th > 0.5 ? cc : cb;
+          g.lineWidth = (0.8 + f * 1.5 + th * 2.5) * dpr;
+          g.beginPath(); g.moveTo(ax2, ay2); g.lineTo(bx2, by2); g.stroke();
+        }
+        g.globalCompositeOperation = "source-over";
+        if ((s2.z < 0) !== back) return;
+        // Original design: a central spine with the main engine at the back, a wheel that spins around the
+        // spine for artificial gravity (a smooth ring with three spokes) and two strap-on boosters
+        const [x, y] = proj(s2.x, s2.z), [x2, y2] = proj(s2.x + s2.vx * 0.01, s2.z + s2.vz * 0.01);
+        const sc = Math.max(0.75, Math.min(1.25, 1 + s2.z * 0.03)), Ls = L * sc;
+        const heat = Math.max(0, Math.min(1, (3.6 - s2.r) / 1.4));
+        const strain = (s2.phase === 2 ? 0.7 : s2.phase === 1 ? 0.4 * heat : 0) + kick * 0.35;
+        const hull = "#d9dee8", dark = "#6b7385";
+        g.save();
+        g.translate(x + (Math.random() - 0.5) * Ls * 0.07 * strain, y + (Math.random() - 0.5) * Ls * 0.07 * strain);
+        g.rotate(Math.atan2(y2 - y, x2 - x));
+        const plume = (px, py, power, w) => {
+          if (power < 0.03) return;
+          const pl = Ls * (0.3 + power * 2.6) * (power > 0.3 ? 0.9 + Math.random() * 0.2 : 1), pw = Ls * w * (0.6 + power);
+          g.save(); g.translate(px, py); g.scale(pl / pw, 1);
+          const pg = g.createRadialGradient(0, 0, 0, 0, 0, pw);
+          pg.addColorStop(0, "#fff"); pg.addColorStop(0.35, cc); pg.addColorStop(1, "transparent");
+          g.fillStyle = pg; g.beginPath(); g.arc(-pw * 0.6, 0, pw, 0, Math.PI * 2); g.fill();
+          g.restore();
+        };
+        g.globalCompositeOperation = "lighter"; g.globalAlpha = fade;
+        plume(-Ls * 0.95, 0, s2.main, 0.12);
+        const active = 2 - s2.boosters;                        // index of the booster that is burning
+        for (let i = 0; i < 2; i++) if (i >= 2 - s2.boosters) plume(-Ls * 0.78, (i === 0 ? -1 : 1) * Ls * 0.2, i === active ? s2.boost : 0, 0.08);
+        g.globalCompositeOperation = "source-over"; g.globalAlpha = fade;
+        g.lineWidth = 1 * dpr; g.strokeStyle = dark;
+        // spine and engine bell
+        g.fillStyle = dark;
+        g.beginPath(); g.moveTo(-Ls * 0.98, -Ls * 0.12); g.lineTo(-Ls * 0.8, -Ls * 0.06); g.lineTo(-Ls * 0.8, Ls * 0.06); g.lineTo(-Ls * 0.98, Ls * 0.12); g.closePath(); g.fill();
+        g.fillStyle = hull;
+        g.fillRect(-Ls * 0.82, -Ls * 0.035, Ls * 1.25, Ls * 0.07);
+        g.beginPath(); g.ellipse(Ls * 0.47, 0, Ls * 0.1, Ls * 0.07, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+        // boosters still attached
+        for (let i = 0; i < 2; i++) {
+          if (i < 2 - s2.boosters) continue;
+          const by = (i === 0 ? -1 : 1) * Ls * 0.2;
+          g.fillStyle = hull; g.fillRect(-Ls * 0.78, by - Ls * 0.055, Ls * 0.62, Ls * 0.11); g.strokeRect(-Ls * 0.78, by - Ls * 0.055, Ls * 0.62, Ls * 0.11);
+          g.fillStyle = cb; g.fillRect(-Ls * 0.2, by - Ls * 0.055, Ls * 0.04, Ls * 0.11);
+        }
+        // the wheel, seen from the side: a smooth ring around the spine with three turning spokes
+        const wx = Ls * 0.1, rx = Ls * 0.2, ry = Ls * 0.72;
+        const ringPt = a => [wx + Math.cos(a) * rx, Math.sin(a) * ry];
+        g.strokeStyle = hull; g.lineWidth = Ls * 0.07;
+        g.beginPath(); g.ellipse(wx, 0, rx, ry, 0, 0, Math.PI * 2); g.stroke();
+        g.strokeStyle = dark; g.lineWidth = 1 * dpr;
+        g.beginPath(); g.ellipse(wx, 0, rx + Ls * 0.035, ry + Ls * 0.035, 0, 0, Math.PI * 2); g.stroke();
+        g.strokeStyle = hull; g.lineWidth = Ls * 0.025;
+        for (let k = 0; k < 3; k++) { const [px, py] = ringPt(s2.spin + k * Math.PI * 2 / 3); g.beginPath(); g.moveTo(wx, 0); g.lineTo(px, py); g.stroke(); }
+        // window lights on the ring: they show the spin (brighter on the side facing us)
+        for (let k = 0; k < 8; k++) {
+          const a = s2.spin + k * Math.PI / 4, [px, py] = ringPt(a), front = Math.cos(a) > 0;
+          g.globalAlpha = fade * (front ? 0.95 : 0.35); g.fillStyle = front ? cc : ca;
+          g.fillRect(px - Ls * 0.025, py - Ls * 0.025, Ls * 0.05, Ls * 0.05);
+        }
+        g.globalAlpha = fade; g.fillStyle = hull;
+        g.beginPath(); g.arc(wx, 0, Ls * 0.06, 0, Math.PI * 2); g.fill(); g.stroke();
+        // hull glowing from the heat close to the black hole
+        if (heat > 0) {
+          g.globalCompositeOperation = "lighter"; g.globalAlpha = fade * heat * (0.45 + kick * 0.55);
+          g.strokeStyle = cc; g.lineWidth = 2 * dpr; g.shadowColor = cc; g.shadowBlur = 12 * dpr;
+          g.beginPath(); g.ellipse(wx, 0, rx + Ls * 0.06, ry + Ls * 0.06, 0, 0, Math.PI * 2); g.stroke();
+          g.shadowBlur = 0;
+        }
+        g.restore();
+        g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+      };
+      // Background stars, dimmer close to the black hole
+      g.fillStyle = "#fff";
+      for (const s of viz.stars) {
+        const x = s.x * W, y = s.y * H, d = Math.hypot(x - cx, y - cy) / Rs;
+        if (d < 1.2) continue;
+        g.globalAlpha = Math.min(1, (d - 1.2) / 3) * Math.min(1, 0.3 + 0.2 * Math.sin(now / 900 + s.p) + treble * 0.9 * (0.5 + 0.5 * Math.sin(now / 120 + s.p * 7)));
+        g.fillRect(x, y, s.z * dpr, s.z * dpr);
+      }
+      // Soft glow of the disk
+      const glow = g.createRadialGradient(cx, cy, Rs, cx, cy, r2 * 1.3);
+      glow.addColorStop(0, cc); glow.addColorStop(0.35, cb); glow.addColorStop(1, "transparent");
+      g.globalAlpha = Math.min(1, 0.1 + energy * 0.3 + kick * 0.35);
+      g.fillStyle = glow; g.fillRect(cx - r2 * 1.3, cy - r2 * 1.3, r2 * 2.6, r2 * 2.6);
+      // Disk particles: inner ones orbit faster; the side moving toward us is brighter
+      const spin = 0.45 + energy * 1.4 + kick * 1.8;
+      const disk = [], lensUp = [], lensDown = [];
+      for (const p of viz.parts) {
+        const r = r1 + (r2 - r1) * p.u;
+        p.a += dt * spin * p.s * Math.pow(r1 / r, 1.5) * 1.4;
+        const v = vals[p.b], c = Math.cos(p.a), sn = Math.sin(p.a);
+        const heat = 1 - p.u;
+        const beam = 1 + 0.7 * -c;                       // approaching side (left) brighter
+        const al = Math.min(1, (0.15 + heat * 0.5 + v * 0.65 + kick * 0.35) * beam);
+        const col = heat > 0.66 ? cc : heat > 0.3 ? cb : ca;
+        const z = (1.2 + heat * 1.6 + v * 1.6 + kick * 1) * dpr;
+        disk.push([cx + c * r, cy + sn * r * tilt, al, col, z, sn > 0]);
+        // Bent light: the far half also shows as an arc over the shadow, the near half as a thin arc under it
+        const rl = Rs * (1.1 + p.u * 0.7);
+        if (sn < 0) lensUp.push([cx + c * rl, cy - Math.abs(sn) * rl * 0.98, Math.min(1, al * (1.1 + kick * 0.6)), col, z * (0.85 + kick * 0.3)]);
+        else if (p.u < 0.5) lensDown.push([cx + c * rl * 0.9, cy + Math.abs(sn) * rl * 0.85, al * 0.35, col, z * 0.6]);
+      }
+      const dots = list => { for (const d of list) { g.globalAlpha = d[2]; g.fillStyle = d[3]; g.fillRect(d[0] - d[4] / 2, d[1] - d[4] / 2, d[4], d[4]); } };
+      g.globalCompositeOperation = "lighter";
+      dots(disk.filter(d => !d[5]));                      // far half of the flat disk
+      dots(lensUp); dots(lensDown);
+      g.globalCompositeOperation = "source-over";
+      // Each beat sends a ripple out from the black hole, squashed like the disk plane
+      viz.rings = (viz.rings || []).filter(rg => (rg.t += dt) < 1.4);
+      for (const rg of viz.rings) {
+        const f = rg.t / 1.4, rr = Rs * 1.3 + f * base * 0.5;
+        g.globalAlpha = (1 - f) * 0.45; g.strokeStyle = f < 0.3 ? cc : cb; g.lineWidth = (1 + (1 - f) * 3) * dpr;
+        g.beginPath(); g.ellipse(cx, cy, rr, rr * 0.42, 0, 0, Math.PI * 2); g.stroke();
+      }
+      // Flash behind the black hole on every beat
+      if (kick > 0.02) {
+        const fb = g.createRadialGradient(cx, cy, Rs, cx, cy, Rs * 3.2);
+        fb.addColorStop(0, cc); fb.addColorStop(0.4, cb); fb.addColorStop(1, "transparent");
+        g.globalCompositeOperation = "lighter"; g.globalAlpha = kick * 0.6; g.fillStyle = fb;
+        g.beginPath(); g.arc(cx, cy, Rs * 3.2, 0, Math.PI * 2); g.fill();
+        g.globalCompositeOperation = "source-over";
+      }
+      drawShip(true);
+      // Shadow and light ring
+      g.globalAlpha = 1; g.fillStyle = "#000";
+      g.beginPath(); g.arc(cx, cy, Rs, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = cc; g.lineWidth = (1.2 + bass * 1.5 + kick * 3) * dpr; g.shadowColor = cc; g.shadowBlur = (8 + kick * 26) * dpr;
+      g.globalAlpha = Math.min(1, 0.65 + kick * 0.35);
+      g.beginPath(); g.arc(cx, cy, Rs * 1.06, 0, Math.PI * 2); g.stroke();
+      g.shadowBlur = 0;
+      g.globalCompositeOperation = "lighter";
+      dots(disk.filter(d => d[5]));                       // near half, in front of the shadow
+      g.globalCompositeOperation = "source-over";
+      drawShip(false);
+
+      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    },
+
     // Interstellar: light-speed travel; the music speeds up the stars
     warp(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
       const cx = W / 2, cy = H * 0.5, n = vals.length;
@@ -806,10 +1083,65 @@
     $("fsSub").textContent = has ? [d.artist, album].filter(Boolean).join(" - ") : "";
     const art = d && d.art ? d.art : "img/michiamp.png";
     if ($("fsArt").getAttribute("src") !== art) $("fsArt").src = art;
+    // The song in the bar too, next to like / dislike, like YouTube Music: "Artist • Album • Year"
+    $("fsBarTitle").textContent = has ? d.title : "";
+    $("fsBarSub").textContent = has ? [d.artist, d.album, d.year].filter(Boolean).join(" • ") : "";
+    if ($("fsBarArt").getAttribute("src") !== art) $("fsBarArt").src = art;
+    $("fsBarInfo").hidden = !has;
     const like = S.st && S.st.like;
-    $("fsLike").hidden = !(has && like != null && S.st.loggedIn !== false);
+    $("fsRate").hidden = !(has && like != null && S.st.loggedIn !== false);
     $("fsLikeUse").setAttribute("href", like === "LIKE" ? "#i-like" : "#i-like-o");
-    $("fsLike").classList.toggle("on", like === "LIKE");
+    $("fsLikeUse").parentNode.parentNode.classList.toggle("on", like === "LIKE");
+    $("fsDislikeUse").setAttribute("href", like === "DISLIKE" ? "#i-dislike" : "#i-dislike-o");
+    $("fsDislikeUse").parentNode.parentNode.classList.toggle("on", like === "DISLIKE");
+    const rep = S.local ? S.localOpts.repeat : ((S.st && S.st.repeat) || "NONE");
+    setKey($("fsRepeat"), rep === "ALL", rep === "ONE");
+    $("fsRepeat").title = t(rep === "ONE" ? "repeatOne" : rep === "ALL" ? "repeatAll" : "repeatOff");
+    setKey($("fsShuffle"), S.local ? S.localOpts.shuffle : !!(S.st && S.st.shuffle), false);
+    $("fsAv").hidden = !(has && S.st && S.st.avAvail);   // switch to the video when the song has one
+  }
+
+  // More options of the song in full screen (⋮), like YouTube Music. x / y: where to open the menu, in this page's
+  // pixels (the video controls send theirs, at 100 %: the interface zoom is taken into account)
+  function moreMenu(x, y, video) {
+    const d = disp();
+    if (!d || !d.hasTrack) return;
+    const liked = S.st && S.st.like === "LIKE";
+    const items = [
+      { id: "radio", label: t("moreRadio"), flags: d.videoId ? "" : "d" },
+      { id: "save", label: t("plSave") + "…", flags: d.videoId ? "" : "d" }
+    ];
+    if (signedIn() && S.st.like != null) items.push({ id: "like", label: t(liked ? "moreUnlike" : "moreLike") });
+    items.push({ flags: "s", label: "-" },
+      { id: "album", label: t("goAlbum"), flags: d.album || d.albumId ? "" : "d" },
+      { id: "artist", label: t("goArtist"), flags: d.artist || d.artistId ? "" : "d" },
+      { id: "lyrics", label: t("moreLyrics") },
+      { id: "share", label: t("moreShare"), flags: d.videoId ? "" : "d" });
+    if (video) {
+      const cur = (S.cfg && S.cfg.videoQuality) || "auto";
+      items.push({ flags: "s", label: "-" }, { label: t("videoQuality") });
+      [["auto", "Auto"], ["hd1080", "1080p"], ["hd720", "720p"], ["large", "480p"], ["medium", "360p"], ["small", "240p"]]
+        .forEach(([q, l]) => items.push({ level: 1, id: "q:" + q, label: l, flags: q === cur ? "c" : "" }));
+    }
+    nativeMenuAt(x, y, items, id => {
+      if (id === "radio") { post("cmd:play|" + JSON.stringify({ v: d.videoId, l: "RDAMVM" + d.videoId })); return; }
+      if (id === "save") { addMenuAt(x, y, true, [trackFromState(d)], d.title); return; }   // stays in full screen
+      if (id === "like") { toggleLike(); return; }
+      if (id === "share") { post("copy:https://music.youtube.com/watch?v=" + encodeURIComponent(d.videoId)); toast(t("moreCopied")); return; }
+      if (id.indexOf("q:") === 0) { post("set:videoQuality=" + id.slice(2)); return; }
+      post("fs:0");
+      if (id === "lyrics") { if (S.mode !== "lyrics") setMode("lyrics"); return; }
+      openFromPlayer(id, id === "album" ? d.albumId : d.artistId, id === "album" ? d.album : d.artist);
+    }, true);
+  }
+  // Artist or album of the song that is playing: straight to its page (or a search when its page is not known)
+  function openFromPlayer(kind, browseId, name) {
+    if (S.mode !== "search") setMode("search");
+    S.nav = [];
+    if (browseId) { openPage(browseId, name); S.nav[0].fromPlayer = true; renderSearch(); return; }
+    S.search.query = name || ""; S.search.filter = kind === "album" ? "albums" : "artists";
+    $("searchInput").value = S.search.query;
+    runSearch();
   }
 
   // ============================================================ Modes / panels
@@ -879,23 +1211,111 @@
     return list;
   }
 
-  /** "Add to..." menu with the local lists (new list at the top). */
   // "1 song" / "%n songs"
   function songCount(n) { return n === 1 ? t("nSong1") : tf("nSongs", "", n); }
 
-  function addMenu(anchor, tracks, suggestedName) {
-    tracks = (tracks || []).filter(Boolean);
-    if (!tracks.length) { toast(t("nothingToAdd")); return; }
+  /** Local lists menu (signed out, or as a backup when the account's playlists can't be read). */
+  function localAddMenu(x, y, up, tracks, suggestedName) {
     const items = [
-      { label: tracks.length > 1 ? tf("addN", "", tracks.length) : t("addToList"), flags: "h" },
-      { id: "__new", label: "＋  " + t("newList") },   // local lists only live on this PC (see localNote)
+      { label: tracks.length > 1 ? tf("addN", "", tracks.length) : t("myLists"), flags: "h" },
+      { id: "__new", label: "＋  " + t("newList") },   // local lists only live on this PC
     ];
     if (S.lists.length) items.push({ flags: "s", label: "-" });
     S.lists.forEach(l => items.push({ id: l.id, label: `${l.name}   (${l.items.length})` }));
-    nativeMenu(anchor, items, k => {
+    nativeMenuAt(x, y, items, k => {
       if (k === "__new") newList(tracks, suggestedName);
       else { const l = findList(k); if (l) addTracks(l, tracks); }
+    }, up);
+  }
+
+  // ============================================================ Playlists of the YouTube Music account
+  // Requests go to the page of YouTube Music (see playlistOp in the bridge); each one gets one answer.
+  const plWait = {};
+  let plSeq = 0;
+  function plCall(op, args, ms) {
+    return new Promise(res => {
+      const rq = ++plSeq;
+      const timer = setTimeout(() => { delete plWait[rq]; res({ ok: false, error: "timeout" }); }, ms || 30000);
+      plWait[rq] = d => { clearTimeout(timer); res(d); };
+      post("cmd:pl|" + JSON.stringify(Object.assign({ op, rq }, args || {})));
     });
+  }
+  function onPlAnswer(d) { const fn = d && plWait[d.rq]; if (fn) { delete plWait[d.rq]; fn(d); } }
+  const signedIn = () => !!(S.st && S.st.loggedIn === true);
+  const PRIV_KEYS = { PRIVATE: "plPrivate", UNLISTED: "plUnlisted", PUBLIC: "plPublic" };
+  // After a change, the list of playlists (covers, counts) is read again when it is next shown
+  function plChanged() { S.pl.at = 0; if (S.mode === "queue" && S.qTab === "lists") loadPl(); }
+
+  /** "Save to playlist": the account's playlists (new playlist at the top), with a check on the ones that
+   *  already have the song, like YouTube Music. */
+  function addMenu(anchor, tracks, suggestedName) {
+    const r = anchor.getBoundingClientRect();
+    addMenuAt(r.left, r.bottom + 2, false, tracks, suggestedName);
+  }
+  let plMenuBusy = false;
+  async function addMenuAt(x, y, up, tracks, suggestedName) {
+    tracks = (tracks || []).filter(Boolean);
+    if (!tracks.length) { toast(t("nothingToAdd")); return; }
+    if (!signedIn()) { localAddMenu(x, y, up, tracks, suggestedName); return; }
+    if (plMenuBusy) return;
+    plMenuBusy = true;
+    const ids = tracks.map(x => x.v);
+    const slow = setTimeout(() => toast(t("plLoading")), 700);
+    const d = await plCall("lists", { videoIds: ids.slice(0, 200) }, 15000);
+    clearTimeout(slow);
+    plMenuBusy = false;
+    if (!d.ok) { toast(t("plError")); localAddMenu(x, y, up, tracks, suggestedName); return; }   // backup: this PC
+    const items = [
+      { label: tracks.length > 1 ? tf("plSaveN", "", tracks.length) : t("plSave"), flags: "h" },
+      { id: "__new", label: "＋  " + t("plNew") }
+    ];
+    if (d.lists.length) items.push({ flags: "s", label: "-" });
+    d.lists.forEach(l => items.push({ id: "p:" + l.id, label: l.title, flags: l.has === "ALL" ? "c" : "" }));
+    nativeMenuAt(x, y, items, async k => {
+      if (k === "__new") { plCreate(tracks, suggestedName); return; }
+      const l = d.lists.find(x => "p:" + x.id === k);
+      if (!l) return;
+      if (l.has === "ALL") { toast(tf("plAlready", l.title)); return; }
+      const r = await plCall("add", { id: l.id, videoIds: ids }, 60000);
+      if (!r.ok) { toast(tf("plAddError", l.title)); return; }
+      if (r.skipped) toast(tf("plAddedSkip", l.title));   // some were already there and were left out
+      else if (r.added === 1) toast(tf("plAdded", l.title));
+      else if (r.added > 1) toast(tf("plAddedN", l.title, r.added));
+      else toast(tf("plAlready", l.title));
+      plChanged();
+      if (S.pl.open && S.pl.open.id === l.id) plOpen(l.id);
+    }, up);
+  }
+  async function plCreate(tracks, suggestedName) {
+    const nm = await ask(t("plNewName"), suggestedName || "", true);
+    if (!nm) return null;
+    const ids = (tracks || []).filter(Boolean).map(x => x.v);
+    const r = await plCall("create", { title: nm.slice(0, 150), privacy: "PRIVATE", videoIds: ids }, 60000);
+    if (!r.ok) { toast(t("plCreateError")); return null; }
+    toast(ids.length ? tf("plCreatedN", nm, ids.length) : tf("plCreated", nm));
+    plChanged();
+    return r.id;
+  }
+  async function loadPl() {
+    if (S.pl.loading) return;
+    S.pl.loading = true; S.pl.error = false;
+    const st = disp();
+    const d = await plCall("lists", { videoIds: st && st.videoId ? [st.videoId] : [], full: true }, 20000);
+    S.pl.loading = false;
+    if (d.ok) { S.pl.lists = d.lists; S.pl.at = Date.now(); } else S.pl.error = true;
+    if (S.mode === "queue" && S.qTab === "lists") renderLists();
+  }
+  async function plOpen(id) {
+    S.pl.openId = id;
+    if (!S.pl.open || S.pl.open.id !== id) S.pl.open = { id, loading: true, items: [] };
+    S.pl.open.loading = true;
+    renderLists();
+    const d = await plCall("items", { id }, 60000);
+    if (S.pl.openId !== id) return;
+    const known = (S.pl.lists || []).find(x => x.id === id) || {};
+    S.pl.open = d.ok ? Object.assign({ privacy: known.privacy || "" }, d.list, { title: d.list.title || known.title || "" })
+                     : { id, title: known.title || "", items: [], error: true };
+    renderLists();
   }
 
   // ---- local list playback (Michiamp decides the next song)
@@ -959,6 +1379,8 @@
 
   // ---- playback actions (shared)
   function doNext() { if (S.local) localNext(false); else post("cmd:next"); }
+  // Stop, like classic players: pause and back to the start of the song
+  function doStop() { post("cmd:stop"); }
   function doPrev() { if (S.local) localPrev(); else post("cmd:prev"); }
   function playTarget(tg, label) {
     if (!tg || (!tg.v && !tg.l)) return;
@@ -1002,8 +1424,69 @@
           <span class="tx"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.artist)}</div></span>
           <span class="d">${esc(it.dur)}</span></li>`).join("");
     }
-    const sel = ol.querySelector(".sel");
+    applyJump();
+    const sel = ol.querySelector(".sel:not([hidden])");
+    if (sel && !S.jump) sel.scrollIntoView({ block: "nearest" });
+  }
+
+  // Jump to a song of the queue (J), like classic players: type part of its name, Enter plays the first match
+  function openJump() {
+    S.jump = true;
+    S.qTab = "queue";
+    if (S.mode !== "queue") setMode("queue"); else renderQueuePanel();
+    const f = $("queueFilter");
+    f.hidden = false; f.placeholder = t("jumpPh");
+    f.focus(); f.select();
+  }
+  function closeJump() {
+    S.jump = false;
+    const f = $("queueFilter");
+    f.value = ""; f.hidden = true;
+    applyJump();
+    const sel = $("queueList").querySelector(".sel");
     if (sel) sel.scrollIntoView({ block: "nearest" });
+  }
+  function applyJump() {
+    const f = $("queueFilter"), words = normText(S.jump ? f.value : "").split(" ").filter(Boolean);
+    $("queueList").querySelectorAll("li.item").forEach(li => { li.hidden = words.length > 0 && !words.every(w => normText(li.textContent).indexOf(w) >= 0); });
+  }
+  $("queueFilter").addEventListener("input", applyJump);
+  $("queueFilter").addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const li = $("queueList").querySelector("li.item:not([hidden])");
+    if (li) { li.click(); closeJump(); }
+  });
+
+  // Audio format of the song (kbps, kHz), from what YouTube Music is sending
+  function renderFmt() {
+    const el = $("fmt"), f = S.st && S.st.hasTrack && !S.st.ad ? S.st.fmt : null;
+    el.hidden = !f;
+    if (!f) return;
+    const txt = `${f.kbps} kbps · ${Number(f.khz).toLocaleString(i18n.lang)} kHz`;
+    if (el.textContent !== txt) el.textContent = txt;
+    el.title = tf("fmtTip", f.codec + " · " + (f.ch === 1 ? "mono" : "stereo"));
+  }
+
+  // Health of the connection with YouTube Music (see the bridge): a notice in Settings when YouTube changed
+  // something and Michiamp is using a backup way, or when a function stopped working. A state is only shown
+  // when it lasts, so a song that is still loading does not count.
+  let healthTimer = 0;
+  function onHealth(d) {
+    const v = Object.values(d || {});
+    const st = v.indexOf("fail") >= 0 ? "fail" : v.indexOf("alt") >= 0 ? "alt" : "ok";
+    clearTimeout(healthTimer);
+    healthTimer = setTimeout(() => {
+      S.health = st;
+      renderHealth();
+      if (st === "fail" && !S.healthWarned) { S.healthWarned = true; toast(t("hFail")); }
+    }, st === "ok" ? 0 : 8000);
+  }
+  function renderHealth() {
+    const el = $("ytmHealth"), st = S.health || "ok";
+    el.hidden = st === "ok";
+    el.textContent = st === "fail" ? t("hFail") : st === "alt" ? t("hAlt") : "";
+    el.classList.toggle("bad", st === "fail");
   }
 
   function listCover(l) {
@@ -1011,19 +1494,159 @@
     return `<span class="cover">${th ? `<img src="${esc(th.thumb)}" alt="">` : svg("i-queue")}</span>`;
   }
 
+  // Local lists (this PC). With an account they are shown under its playlists, ready to be uploaded.
+  function localRows(upload) {
+    if (!S.lists.length) return upload ? "" : `<div class="state">${esc(t("listsEmpty"))}</div>`;
+    return S.lists.map(l => `
+          <div class="listRow${S.local && S.local.id === l.id ? " playing" : ""}" data-l="${esc(l.id)}">
+            ${listCover(l)}
+            <span class="tx"><div class="t">${esc(l.name)}</div><div class="s">${esc(songCount(l.items.length))}</div></span>
+            <span class="acts">${upload ? `<button class="cb sm" data-a="upload" title="${esc(t("plUpload"))}">${svg("i-upload")}</button>` : ""}<button class="cb sm" data-a="playList" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+          </div>`).join("");
+  }
+  function plSub(l) {
+    const priv = PRIV_KEYS[l.privacy] ? t(PRIV_KEYS[l.privacy]) : "";
+    return [priv, l.sub].filter(Boolean).join(" • ");
+  }
+  function renderPlOverview(box) {
+    if (!S.pl.lists && !S.pl.loading && !S.pl.error) loadPl();
+    else if (S.pl.lists && Date.now() - S.pl.at > 60000 && !S.pl.loading) loadPl();   // new playlists made elsewhere
+    const lists = S.pl.lists;
+    let html = `<div class="paneHead"><span class="withIcon">${svg("i-library")}${esc(t("plMine"))}</span>` +
+      `<span><button class="link" data-a="plNew">${esc("＋ " + t("plNew"))}</button><button class="link" data-a="plRefresh">${esc(t("refresh"))}</button></span></div>`;
+    if (!lists) html += `<div class="state">${esc(S.pl.error ? t("plError") : t("loadingShort"))}</div>`;
+    else if (!lists.length) html += `<div class="state">${esc(t("plEmpty"))}</div>`;
+    else html += lists.map(l => `
+          <div class="listRow" data-pl="${esc(l.id)}">
+            <span class="cover">${l.thumb ? `<img src="${esc(l.thumb)}" alt="">` : svg("i-queue")}</span>
+            <span class="tx"><div class="t">${esc(l.title)}</div><div class="s">${esc(plSub(l))}</div></span>
+            <span class="acts"><button class="cb sm" data-a="plPlay" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+          </div>`).join("");
+    if (S.lists.length) {
+      html += `<div class="paneHead sub"><span class="withIcon">${svg("i-pc")}${esc(t("myLists"))}</span></div>` +
+        `<div class="localNote">${esc(t("plLocalNote"))}</div>` + localRows(true);
+    }
+    box.innerHTML = html;
+  }
+  // Editor of one playlist, like the list editors of classic players: move, remove, rename, privacy, delete
+  function renderPlEditor(box) {
+    const o = S.pl.open || { id: S.pl.openId, items: [], loading: true };
+    const cur = S.st && S.st.videoId;
+    const priv = PRIV_KEYS[o.privacy] ? t(PRIV_KEYS[o.privacy]) : t("plPrivacy");
+    let html = `
+      <div class="listHead">
+        <button class="cb sm" data-a="plBack" title="${esc(t("back"))}">${svg("i-back")}</button>
+        <span class="name">${esc(o.title || "")}</span>
+        <button class="btn" data-a="plPlay">${svg("i-play")}${esc(t("play"))}</button>
+        <button class="link" data-a="plPrivacy" title="${esc(t("plPrivacy"))}">${esc(priv)}</button>
+        <button class="cb sm" data-a="plRename" title="${esc(t("rename"))}">${svg("i-edit")}</button>
+        <button class="cb sm" data-a="plDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button>
+      </div>`;
+    if (o.loading && !o.items.length) html += `<div class="state">${esc(t("loadingShort"))}</div>`;
+    else if (o.error) html += `<div class="state">${esc(t("plError"))}</div>`;
+    else if (!o.items.length) html += `<div class="state">${esc(t("listEmpty"))}</div>`;
+    else html += `<ol class="list">` + o.items.map((it, i) => `
+        <li class="item${it.v === cur ? " sel" : ""}" data-i="${i}">
+          <span class="n">${i + 1}</span>${img(it.thumb)}
+          <span class="tx"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.artist)}</div></span>
+          <span class="acts">${it.set ? `
+            <button class="act" data-a="plUp" title="${esc(t("moveUp"))}">${svg("i-up")}</button>
+            <button class="act" data-a="plDown" title="${esc(t("moveDown"))}">${svg("i-down")}</button>
+            <button class="act" data-a="plRemove" title="${esc(t("remove"))}">${svg("i-x")}</button>` : ""}
+            <span class="d">${esc(it.dur)}</span>
+          </span></li>`).join("") + `</ol>`;
+    box.innerHTML = html;
+  }
+  // Account playlist actions (from the lists panel). Returns true when the click was one of them.
+  async function plClick(e) {
+    const a = e.target.closest("[data-a]"), act = a && a.dataset.a, row = e.target.closest("[data-pl]");
+    if (act === "plNew") { const id = await plCreate([], ""); if (id) plOpen(id); return true; }
+    if (act === "plRefresh") { loadPl(); return true; }
+    if (row) {
+      const id = row.dataset.pl;
+      if (act === "plPlay") playTarget({ l: id }, (S.pl.lists || []).filter(x => x.id === id).map(x => x.title)[0]);
+      else { plOpen(id); $("panel").scrollTop = 0; }
+      return true;
+    }
+    if (act === "upload") { plUpload(findList(e.target.closest("[data-l]").dataset.l)); return true; }
+    const o = S.pl.openId && S.pl.open;
+    if (!o || !signedIn()) return false;
+    if (act === "plBack") { S.pl.openId = ""; S.pl.open = null; renderLists(); return true; }
+    if (act === "plPlay") { playTarget({ l: o.id }, o.title); return true; }
+    if (act === "plRename") {
+      const nm = await ask(t("rename"), o.title || "", true);
+      if (!nm) return true;
+      const r = await plCall("rename", { id: o.id, title: nm.slice(0, 150) });
+      if (!r.ok) { toast(t("plEditError")); return true; }
+      o.title = nm.slice(0, 150); renderLists(); plChanged();
+      return true;
+    }
+    if (act === "plPrivacy") {
+      const items = [{ label: t("plPrivacy"), flags: "h" }].concat(["PRIVATE", "UNLISTED", "PUBLIC"].map(p => ({ id: p, label: t(PRIV_KEYS[p]), flags: o.privacy === p ? "c" : "" })));
+      nativeMenu(a, items, async p => {
+        const r = await plCall("privacy", { id: o.id, privacy: p });
+        if (!r.ok) { toast(t("plEditError")); return; }
+        o.privacy = p; toast(t(PRIV_KEYS[p])); renderLists(); plChanged();
+      });
+      return true;
+    }
+    if (act === "plDelete") {
+      if (!(await ask(tf("plDeleteConfirm", o.title || ""), "", false))) return true;
+      const r = await plCall("delete", { id: o.id });
+      if (!r.ok) { toast(t("plEditError")); return true; }
+      toast(tf("plDeleted", o.title || ""));
+      S.pl.openId = ""; S.pl.open = null; S.pl.lists = (S.pl.lists || []).filter(x => x.id !== o.id);
+      renderLists(); plChanged();
+      return true;
+    }
+    const li = e.target.closest(".item");
+    if (!li) return false;
+    const i = +li.dataset.i, it = o.items[i];
+    if (!it) return true;
+    if (act === "plRemove") {
+      const r = await plCall("remove", { id: o.id, v: it.v, set: it.set });
+      if (!r.ok) { toast(t("plEditError")); return true; }
+      o.items.splice(o.items.indexOf(it), 1); renderLists(); plChanged();
+      return true;
+    }
+    if (act === "plUp" || act === "plDown") {
+      const j = act === "plUp" ? i - 1 : i + 1;
+      if (j < 0 || j >= o.items.length) return true;
+      // YouTube moves an entry "before" another one: up = before the previous; down = before the one after next
+      const before = act === "plUp" ? o.items[j].set : (o.items[i + 2] ? o.items[i + 2].set : "");
+      [o.items[i], o.items[j]] = [o.items[j], o.items[i]];
+      renderLists();
+      const r = await plCall("move", { id: o.id, set: it.set, before });
+      if (!r.ok) { toast(t("plEditError")); plOpen(o.id); }
+      return true;
+    }
+    playTarget({ v: it.v, l: o.id }, it.title);
+    return true;
+  }
+  // A local list to the account: a new private playlist with its songs (the local copy can then be removed)
+  async function plUpload(l) {
+    if (!l) return;
+    if (!l.items.length) { toast(t("listEmpty")); return; }
+    toast(t("plUploading"));
+    const r = await plCall("create", { title: l.name.slice(0, 150), privacy: "PRIVATE", videoIds: l.items.map(x => x.v) }, 90000);
+    if (!r.ok) { toast(t("plCreateError")); return; }
+    toast(tf("plCreatedN", l.name, l.items.length));
+    plChanged();
+    if (await ask(tf("plUploadedDel", l.name), "", false)) {
+      if (S.local && S.local.id === l.id) localStop();
+      S.lists = S.lists.filter(x => x !== l); saveLists();
+    }
+    renderLists();
+  }
+
   function renderLists() {
     const box = $("listsView");
     const open = S.openList && findList(S.openList);
     if (!open) {
       S.openList = null;
+      if (signedIn()) { if (S.pl.openId) renderPlEditor(box); else renderPlOverview(box); return; }
       box.innerHTML = `<div class="paneHead"><span class="withIcon">${svg("i-pc")}${esc(t("myLists"))}</span><button class="link" data-a="new">${esc(t("newListBtn"))}</button></div>` +
-        `<div class="localNote">${esc(t("localNote"))}</div>` +
-        (S.lists.length ? S.lists.map(l => `
-          <div class="listRow${S.local && S.local.id === l.id ? " playing" : ""}" data-l="${esc(l.id)}">
-            ${listCover(l)}
-            <span class="tx"><div class="t">${esc(l.name)}</div><div class="s">${esc(songCount(l.items.length))}</div></span>
-            <span class="acts"><button class="cb sm" data-a="playList" title="${esc(t("play"))}">${svg("i-play")}</button></span>
-          </div>`).join("") : `<div class="state">${esc(t("listsEmpty"))}</div>`);
+        `<div class="localNote">${esc(t("plSignIn"))}</div>` + localRows(false);
       return;
     }
     const playingThis = S.local && S.local.id === open.id;
@@ -1049,6 +1672,7 @@
   }
 
   $("listsView").addEventListener("click", async e => {
+    if (!S.openList && signedIn() && await plClick(e)) return;
     const a = e.target.closest("[data-a]"), row = e.target.closest("[data-l]"), li = e.target.closest(".item");
     const act = a && a.dataset.a;
     const open = S.openList && findList(S.openList);
@@ -1107,8 +1731,13 @@
 
   async function onQueueData(d) {
     if (!d || d.error || !d.items || !d.items.length) { toast(t("searchError")); return; }
-    const st = disp();
-    const l = await newList(d.items, st && st.hasTrack ? st.title : "");
+    const st = disp(), name = st && st.hasTrack ? st.title : "";
+    if (signedIn()) {   // a playlist of the account; signed out, a local list
+      const id = await plCreate(d.items, name);
+      if (id) { S.qTab = "lists"; S.openList = null; renderQueuePanel(); plOpen(id); }
+      return;
+    }
+    const l = await newList(d.items, name);
     if (l) { S.qTab = "lists"; S.openList = l.id; renderQueuePanel(); }
   }
 
@@ -1123,7 +1752,7 @@
     return `<li class="item${playing ? " playing" : ""}" data-k="${k}">
       <span class="n"><span class="num">${esc(it.n || "")}</span>${svg("i-play")}${svg("i-vol")}</span>${img(it.thumb || (extra && extra.pageThumb))}
       <span class="tx"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.sub)}</div></span>
-      <span class="acts">${canAdd ? `<button class="act" data-a="add" title="${esc(t("addToList"))}">${svg("i-add")}</button>` : ""}<span class="d">${esc(it.dur || "")}</span></span></li>`;
+      <span class="acts">${canAdd ? `<button class="act" data-a="add" title="${esc(t("plSave"))}">${svg("i-add")}</button>` : ""}<span class="d">${esc(it.dur || "")}</span></span></li>`;
   }
   function cardHtml(it) {
     const k = addIdx(it);
@@ -1210,9 +1839,8 @@
     if (S.st && S.st.loggedIn === false) { list.innerHTML = `<div class="state">${esc(t("libraryLogin"))}</div>`; return; }
     if (!data) { list.innerHTML = `<div class="state">${esc(t("loadingShort"))}</div>`; return; }
     if (data.error) { list.innerHTML = `<div class="state">${esc(t("pageError"))}</div>`; return; }
-    const norm = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const f = norm(lib.filter).trim();
-    const items = (data.items || []).filter(it => !f || norm(it.title + " " + it.sub).indexOf(f) >= 0);
+    const f = normText(lib.filter).trim();
+    const items = (data.items || []).filter(it => !f || normText(it.title + " " + it.sub).indexOf(f) >= 0);
     if (!items.length) {
       list.innerHTML = `<div class="state">${esc(t(f ? "noResults" : (isUpload(lib.kind) ? "libraryNoUploads" : "libraryEmpty")))}</div>`;
       return;
@@ -1421,8 +2049,19 @@
   }
   let eqTimer = 0;
   function sendEq() { clearTimeout(eqTimer); eqTimer = setTimeout(() => post("set:eq=" + eqString()), 60); }
+  // Presets of the user (saved on this PC) and AUTO: a saved equalizer for a song, album or artist that is
+  // loaded when it plays, and gives way to the user's normal one when something else plays.
+  S.eqUser = store.get("eqUser", []);
+  S.eqAutoOn = store.get("eqAutoOn", false);
+  S.eqAuto = store.get("eqAuto", {});
+  const presetName = k => EQ_PRESETS[k] ? t("p_" + k) : ((S.eqUser.find(p => p.id === k) || {}).name || t("p_custom"));
+  function fillPresetSelect() {
+    const opt = k => `<option value="${k}">${esc(presetName(k))}</option>`;
+    $("eqPreset").innerHTML = (S.eqUser.length ? `<optgroup label="${esc(t("eqMine"))}">${S.eqUser.map(p => opt(p.id)).join("")}</optgroup><optgroup label="${esc(t("eqBuiltIn"))}">` : "") +
+      Object.keys(EQ_PRESETS).map(opt).join("") + (S.eqUser.length ? "</optgroup>" : "") + opt("custom");
+  }
   function buildEq() {
-    $("eqPreset").innerHTML = Object.keys(EQ_PRESETS).concat("custom").map(k => `<option value="${k}">${esc(t("p_" + k))}</option>`).join("");
+    fillPresetSelect();
     const band = (cls, label, i) => `<div class="band ${cls}"><span class="val"></span>
       <input type="range" min="-12" max="12" step="1" data-b="${i}"><span class="lbl">${label}</span></div>`;
     $("eqSliders").innerHTML = band("pre", esc(t("preamp")), -1) + EQ_LABELS.map((l, i) => band("", l, i)).join("");
@@ -1432,28 +2071,126 @@
         if (i < 0) S.eq.pre = v; else S.eq.bands[i] = v;
         S.eq.preset = matchPreset();
         if (!S.eq.on) S.eq.on = true;
+        S.eqFrom = null;   // a change by hand becomes the user's equalizer
         renderEq(); sendEq();
       });
       inp.addEventListener("dblclick", () => { inp.value = 0; inp.dispatchEvent(new Event("input")); });
     });
   }
   function matchPreset() {
-    for (const k in EQ_PRESETS) if (EQ_PRESETS[k].every((v, i) => v === S.eq.bands[i])) return k;
-    return "custom";
+    const same = b => b.every((v, i) => v === S.eq.bands[i]);
+    const cur = S.eqUser.find(p => p.id === S.eq.preset);
+    if (cur && same(cur.bands) && cur.pre === S.eq.pre) return cur.id;
+    for (const k in EQ_PRESETS) if (same(EQ_PRESETS[k])) return k;
+    const u = S.eqUser.find(p => same(p.bands) && p.pre === S.eq.pre);
+    return u ? u.id : "custom";
   }
-  function applyPreset(k) {
-    const p = EQ_PRESETS[k];
-    if (!p) return;
-    S.eq.bands = p.slice();
-    S.eq.pre = -Math.round(Math.max(0, ...p) / 2);   // avoids clipping when bands are boosted
+  function applyPreset(k, keepAuto) {
+    const p = EQ_PRESETS[k], u = S.eqUser.find(x => x.id === k);
+    if (!p && !u) return;
+    S.eq.bands = (p || u.bands).slice();
+    S.eq.pre = u ? u.pre : -Math.round(Math.max(0, ...p) / 2);   // avoids clipping when bands are boosted
     S.eq.preset = k;
     S.eq.on = k !== "flat" || S.eq.on;
+    if (!keepAuto) S.eqFrom = null;
     renderEq(); sendEq();
   }
+  // ---- AUTO: which saved equalizer belongs to the song that is playing (song first, then album, then artist)
+  const autoKeys = st => {
+    if (!st || !st.hasTrack || !st.videoId) return {};
+    const n = x => normText(x).trim();
+    return {
+      song: "s:" + st.videoId,
+      album: st.albumId ? "a:" + st.albumId : (st.album ? "a:" + n(st.artist) + "|" + n(st.album) : ""),
+      artist: st.artistId ? "r:" + st.artistId : (st.artist ? "r:" + n(st.artist) : "")
+    };
+  };
+  function autoEq() {
+    const k = autoKeys(S.st);
+    let from = null, saved = null;
+    if (S.eqAutoOn) for (const f of ["song", "album", "artist"]) if (k[f] && S.eqAuto[k[f]]) { from = f; saved = S.eqAuto[k[f]]; break; }
+    if (saved) {
+      if (!S.eqFrom) S.eqBase = { on: S.eq.on, pre: S.eq.pre, bands: S.eq.bands.slice(), preset: S.eq.preset };
+      S.eqFrom = from;
+      Object.assign(S.eq, { on: true, pre: saved.pre, bands: saved.bands.slice(), preset: saved.preset || "custom" });
+      if (!EQ_PRESETS[S.eq.preset] && !S.eqUser.some(p => p.id === S.eq.preset)) S.eq.preset = matchPreset();
+      renderEq(); sendEq();
+    } else if (S.eqFrom) {
+      S.eqFrom = null;
+      if (S.eqBase) Object.assign(S.eq, S.eqBase, { bands: S.eqBase.bands.slice() });
+      renderEq(); sendEq();
+    }
+  }
+  function eqMenu(anchor) {
+    const k = autoKeys(S.st), cur = S.eqUser.find(p => p.id === S.eq.preset);
+    const items = [{ label: t("eqLoad") }];
+    if (S.eqUser.length) {
+      items.push({ level: 1, flags: "h", label: t("eqMine") });
+      S.eqUser.forEach(p => items.push({ level: 1, id: "load:" + p.id, label: p.name, flags: S.eq.preset === p.id ? "c" : "" }));
+      items.push({ level: 1, flags: "s", label: "-" });
+      items.push({ level: 1, flags: "h", label: t("eqBuiltIn") });
+    }
+    Object.keys(EQ_PRESETS).forEach(p => items.push({ level: 1, id: "load:" + p, label: t("p_" + p), flags: S.eq.preset === p ? "c" : "" }));
+    items.push({ label: t("eqSave") });
+    items.push({ level: 1, id: "new", label: t("eqSaveNew") });
+    if (cur) items.push({ level: 1, id: "replace", label: tf("eqReplace", cur.name) });
+    items.push({ level: 1, flags: "s", label: "-" }, { level: 1, flags: "h", label: t("eqAutoHead") });
+    [["song", "eqForSong"], ["album", "eqForAlbum"], ["artist", "eqForArtist"]].forEach(([f, key]) => items.push({ level: 1, id: "auto:" + f, label: t(key), flags: k[f] ? "" : "d" }));
+    const autos = ["song", "album", "artist"].filter(f => k[f] && S.eqAuto[k[f]]);
+    items.push({ label: t("eqDelete"), flags: S.eqUser.length || autos.length ? "" : "d" });
+    S.eqUser.forEach(p => items.push({ level: 1, id: "del:" + p.id, label: tf("eqDelPreset", p.name) }));
+    if (S.eqUser.length && autos.length) items.push({ level: 1, flags: "s", label: "-" });
+    autos.forEach(f => items.push({ level: 1, id: "delauto:" + f, label: t(f === "song" ? "eqDelAutoSong" : f === "album" ? "eqDelAutoAlbum" : "eqDelAutoArtist") }));
+    items.push({ flags: "s", label: "-" }, { id: "flat", label: t("eqFlat") });
+    nativeMenu(anchor, items, id => eqMenuPick(id, k, cur));
+  }
+  const snap = () => ({ pre: S.eq.pre, bands: S.eq.bands.slice(), preset: S.eq.preset });
+  async function eqMenuPick(id, k, cur) {
+    if (id.indexOf("load:") === 0) { applyPreset(id.slice(5)); return; }
+    if (id === "flat") { applyPreset("flat"); S.eq.pre = 0; renderEq(); sendEq(); return; }
+    if (id === "new") {
+      const name = ((await ask(t("eqNamePrompt"), presetName(S.eq.preset) === t("p_custom") ? "" : presetName(S.eq.preset), true)) || "").trim().slice(0, 40);
+      if (!name) return;
+      const p = { id: "u-" + uid().slice(-8).toLowerCase().replace(/[^a-z0-9]/g, ""), name, pre: S.eq.pre, bands: S.eq.bands.slice() };
+      S.eqUser.push(p); store.set("eqUser", S.eqUser);
+      S.eq.preset = p.id; fillPresetSelect(); renderEq(); sendEq(); toast(t("tEqSaved"));
+      return;
+    }
+    if (id === "replace" && cur) {
+      cur.pre = S.eq.pre; cur.bands = S.eq.bands.slice(); store.set("eqUser", S.eqUser); toast(t("tEqSaved"));
+      return;
+    }
+    if (id.indexOf("auto:") === 0) {
+      const f = id.slice(5);
+      if (!k[f]) return;
+      S.eqAuto[k[f]] = snap(); store.set("eqAuto", S.eqAuto);
+      if (!S.eqAutoOn) { S.eqAutoOn = true; store.set("eqAutoOn", true); }
+      S.eqBase = S.eqBase || Object.assign({ on: S.eq.on }, snap());
+      S.eqFrom = f;
+      renderEq(); toast(t(f === "song" ? "eqForSong" : f === "album" ? "eqForAlbum" : "eqForArtist") + " ✓");
+      return;
+    }
+    if (id.indexOf("del:") === 0) {
+      const p = S.eqUser.find(x => x.id === id.slice(4));
+      if (!p || !(await ask(tf("eqDelConfirm", p.name)))) return;
+      S.eqUser = S.eqUser.filter(x => x !== p); store.set("eqUser", S.eqUser);
+      if (S.eq.preset === p.id) S.eq.preset = matchPreset();
+      fillPresetSelect(); renderEq(); sendEq();
+      return;
+    }
+    if (id.indexOf("delauto:") === 0) {
+      const f = id.slice(8);
+      if (k[f]) { delete S.eqAuto[k[f]]; store.set("eqAuto", S.eqAuto); }
+      autoEq();
+    }
+  }
   function renderEq() {
-    $("eqOn").checked = S.eq.on;
+    setKey($("eqOn"), S.eq.on, false);
+    setKey($("eqAuto"), S.eqAutoOn, false);
     $("eqPanel").classList.toggle("off", !S.eq.on);
     $("eqPreset").value = S.eq.preset;
+    $("eqTag").hidden = !S.eqFrom;
+    if (S.eqFrom) $("eqTag").textContent = t(S.eqFrom === "song" ? "eqTagSong" : S.eqFrom === "album" ? "eqTagAlbum" : "eqTagArtist");
     $("eqSliders").querySelectorAll(".band").forEach(b => {
       const inp = b.querySelector("input"), i = +inp.dataset.b;
       const v = i < 0 ? S.eq.pre : S.eq.bands[i];
@@ -1513,7 +2250,7 @@
 
   const KEYS = [
     ["@spaceKey", "kPlay"], ["← →", "kSeek"], ["Shift + ← →", "kTrack"], ["↑ ↓", "kVol"], ["Shift + ↑ ↓", "kVol5"], ["M", "kMute"],
-    ["S", "kShuffle"], ["R", "kRepeat"], ["V", "kVideo"], ["F · Alt + Enter", "kFull"], ["P", "kQueue"], ["Ctrl+F · /", "kSearch"], ["Alt", "kMenu"], ["F1", "kHelp"],
+    ["S", "kShuffle"], ["R", "kRepeat"], ["V", "kVideo"], ["F · Alt + Enter", "kFull"], ["P", "kQueue"], ["Ctrl+F · /", "kSearch"], ["J", "kJump"], ["Alt", "kMenu"], ["F1", "kHelp"],
     ["L", "kLyrics"], ["G", "kEq"], ["Ctrl + M", "kMini"], ["Ctrl + A", "alwaysOnTop"], ["E · Shift + E", "kEffect"], ["T · Shift + T", "kTheme"], ["F5", "kReload"], ["Ctrl + = / − / 0", "kZoom"], ["Ctrl + O", "kSettings"], ["Esc", "kEsc"]
   ];
   function renderKeys() { $("keysTable").innerHTML = KEYS.map(([k, d]) => `<kbd>${esc(k[0] === "@" ? t(k.slice(1)) : k)}</kbd><span>${esc(t(d))}</span>`).join(""); }
@@ -1525,7 +2262,9 @@
     i18n.lang = cfg.resolvedLang || "es";
     i18n.apply();
     $("searchInput").placeholder = t("searchPh");
+    $("queueFilter").placeholder = t("jumpPh");
     renderKeys();
+    renderHealth();
     document.querySelectorAll("[data-set]").forEach(el => { el.checked = !!cfg[el.dataset.set]; });
     document.querySelectorAll("[data-sel]").forEach(el => { el.value = String(cfg[el.dataset.sel]); });
     document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b.dataset.theme === cfg.theme));
@@ -1570,6 +2309,7 @@
     if (st.hasTrack) S.prev = null;
     if (st.videoId !== prevId) {
       S.videoHidden = false;
+      autoEq();
       if (S.mode === "search") markPlaying();
       if (S.mode === "lyrics") ensureLyrics();
       if (S.mode === "queue" && !S.local) post("cmd:queue");
@@ -1602,6 +2342,7 @@
       case "playPause": playPause(); break;
       case "next": doNext(); break;
       case "prev": doPrev(); break;
+      case "stop": doStop(); break;
       case "pause": if (S.st && S.st.playing) playPause(); break;
     }
   }
@@ -1635,6 +2376,7 @@
       try { d = JSON.parse(body); } catch (err) { return; }
       switch (k) {
         case "S": onState(d); break;
+        case "h": onHealth(d); break;
         case "P": S.prev = d; restoreLocal(); renderMeta(); break;
         case "C": onConfig(d); break;
         case "M": S.lists = Array.isArray(d) ? d : []; restoreLocal(); if (S.mode === "queue") renderQueuePanel(); break;
@@ -1651,7 +2393,8 @@
         }
         case "G": { const pg = S.nav.find(p => p.id === d.id && p.loading); if (pg) { pg.loading = false; pg.data = d; if (S.mode === "search") renderSearch(); } break; }
         case "U": onQueueData(d); break;
-        case "K": handleKey({ key: d.k, v: +d.v || 0, shiftKey: !!d.s, altKey: !!d.a, ctrlKey: !!d.c, preventDefault() { } }); break;
+        case "a": onPlAnswer(d); break;
+        case "K": handleKey({ key: d.k, v: d.v && typeof d.v === "object" ? d.v : +d.v || 0, shiftKey: !!d.s, altKey: !!d.a, ctrlKey: !!d.c, preventDefault() { } }); break;
       }
     });
   }
@@ -1729,16 +2472,28 @@
       return;
     }
     post("cmd:shuffle");
-    flash($("shuffleBtn"));
+    blinkKey($("shuffleBtn"));   // YouTube Music shuffles the queue once: the light confirms it
     toast(t("tShuffle"));
   }
-  function toggleLike() {
+  function toggleLike() { rate("LIKE"); }
+  function toggleDislike() { rate("DISLIKE"); }
+  // Like / dislike: pressing the active one clears it, like on YouTube Music
+  function rate(kind) {
     const st = S.st;
     if (!st || !st.hasTrack) return;
-    post("cmd:like");
-    st.like = st.like === "LIKE" ? "INDIFFERENT" : "LIKE";
+    post(kind === "LIKE" ? "cmd:like" : "cmd:dislike");
+    st.like = st.like === kind ? "INDIFFERENT" : kind;
     renderMeta();
   }
+  // LED key state (shuffle, repeat); the light blinks once when it changes
+  function setKey(el, on, one) {
+    const was = el.className;
+    el.classList.toggle("on", !!on);
+    el.classList.toggle("one", !!one);
+    if (was !== el.className && el.dataset.ready) blinkKey(el);
+    el.dataset.ready = "1";
+  }
+  function blinkKey(el) { el.classList.remove("blink"); void el.offsetWidth; el.classList.add("blink"); }
   function toggleMute() {
     post("cmd:mute");
     if (S.st) { S.st.muted = !S.st.muted; toast(S.st.muted ? t("tMuted") : `${t("tVol")} ${curVol()}%`); }
@@ -1749,9 +2504,11 @@
   $("playBtn").onclick = playPause;
   $("prevBtn").onclick = doPrev;
   $("nextBtn").onclick = doNext;
+  $("stopBtn").onclick = doStop;
   $("shuffleBtn").onclick = shuffle;
   $("repeatBtn").onclick = cycleRepeat;
   $("likeBtn").onclick = toggleLike;
+  $("dislikeBtn").onclick = toggleDislike;
   $("addBtn").onclick = e => addMenu(e.currentTarget, [trackFromState(disp())]);
   $("muteBtn").onclick = toggleMute;
   $("avBtn").onclick = toggleAv;
@@ -1768,10 +2525,15 @@
   $("dur").onclick = () => { S.remaining = !S.remaining; store.set("remaining", S.remaining); };
   // Click on the artwork: switch the visualizer mode (bars → thin → wave → off). Full screen: F or Alt+Enter.
   $("art").addEventListener("click", () => { if (!S.pip) cycleViz(); });
-  // Click on the full screen visualizer: pause / play at once (no double click, so there is no wait)
+  // Click on the full screen visualizer: pause / play at once (without waiting to see if a double click follows).
+  // Double click: leave full screen, like YouTube (its two clicks pause and resume, so playback goes on).
   $("fsViz").addEventListener("click", () => {
     if (S.fxOpen) { toggleFxMenu(false); return; }      // with the effects menu open, a click only closes it
     playPause();
+  });
+  $("fsViz").addEventListener("dblclick", e => {
+    if (e.target.closest("#fsCtl, #fxMenu") || !S.fs) return;
+    post("fs:0");
   });
   $("titleBox").addEventListener("click", () => {
     S.ticker = !S.ticker; store.set("ticker", S.ticker); S.titleText = ""; renderMeta();
@@ -1779,15 +2541,7 @@
   $("sub").addEventListener("click", e => {
     const l = e.target.closest(".lnk");
     if (!l) return;
-    if (S.mode !== "search") setMode("search");
-    // Artist or album of the song that is playing: straight to its page
-    if (l.dataset.b) { S.nav = []; openPage(l.dataset.b, l.textContent); S.nav[0].fromPlayer = true; renderSearch(); }
-    else {
-      S.nav = [];
-      S.search.query = l.textContent; S.search.filter = l.dataset.kind === "album" ? "albums" : "artists";
-      $("searchInput").value = S.search.query;
-      runSearch();
-    }
+    openFromPlayer(l.dataset.kind, l.dataset.b, l.textContent);
   });
   document.querySelectorAll(".tb[data-mode]").forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
 
@@ -1818,7 +2572,9 @@
   }, { passive: false });
 
   // Equalizer
-  $("eqOn").addEventListener("change", e => { S.eq.on = e.target.checked; renderEq(); sendEq(); });
+  $("eqOn").onclick = () => { S.eq.on = !S.eq.on; renderEq(); sendEq(); };
+  $("eqAuto").onclick = () => { S.eqAutoOn = !S.eqAutoOn; store.set("eqAutoOn", S.eqAutoOn); autoEq(); renderEq(); };
+  $("eqPresets").onclick = e => eqMenu(e.currentTarget);
   function balText(v) { return v === 0 ? t("balCenter") : (v < 0 ? "L " + (-v) : "R " + v); }
   function renderBal() {
     // Fill from the center (Winamp style)
@@ -1848,7 +2604,6 @@
   }, { passive: false });
   $("balance").addEventListener("dblclick", e => { e.target.value = 0; e.target.dispatchEvent(new Event("input")); });
   $("eqPreset").addEventListener("change", e => applyPreset(e.target.value));
-  $("eqReset").onclick = () => { applyPreset("flat"); S.eq.pre = 0; renderEq(); sendEq(); };
 
   // Settings
   document.querySelectorAll("[data-set]").forEach(el => {
@@ -1942,7 +2697,7 @@
         { level: 1, id: "rep:ALL", label: t("tRepAll"), flags: c(rep === "ALL") },
         { level: 1, id: "rep:ONE", label: t("tRepOne"), flags: c(rep === "ONE") },
         { id: "mute", label: t("mute") }, { flags: "s" },
-        { id: "add", label: t("addToList") + "…", flags: has && d.videoId ? "" : "d" },
+        { id: "add", label: t("plSave") + "…", flags: has && d.videoId ? "" : "d" },
         { id: "like", label: t("like"), flags: (st && st.hasTrack && st.like != null && st.loggedIn !== false ? "" : "d") + c(st && st.like === "LIKE") }];
       case "help": return [
         { id: "keys", label: t("shortcuts") }, { id: "faq", label: t("faq") }, { flags: "s" }, { id: "about", label: t("about") }];
@@ -2032,10 +2787,16 @@
     if (e.altKey && k === "Enter") { e.preventDefault(); toggleFs(); return; }   // like Windows Media Player
     if (S.mode === "search" && S.nav.length && ((e.altKey && k === "ArrowLeft") || k === "Backspace")) { e.preventDefault(); goBack(); return; }
     if (k === "__pp") { playPause(); return; }            // full screen controls
+    if (k === "__exitFs") { if (S.fs) post("fs:0"); return; }
     if (k === "__next") { doNext(); return; }
     if (k === "__prev") { doPrev(); return; }
     if (k === "__mute") { toggleMute(); return; }
     if (k === "__like") { toggleLike(); return; }
+    if (k === "__dislike") { toggleDislike(); return; }
+    if (k === "__repeat") { cycleRepeat(); return; }
+    if (k === "__shuffle") { shuffle(); return; }
+    if (k === "__av") { toggleAv(); return; }
+    if (k === "__more" && e.v) { const z = (S.cfg && S.cfg.zoom) || 1; moreMenu(e.v.x / z, e.v.y / z, true); return; }
     if (k === "__vol") { setVol(e.v, true); return; }
     if (k === "__volBy") { setVol(curVol() + e.v, true); return; }
     if (k === "F1") { e.preventDefault(); openHelp("keys"); return; }
@@ -2044,7 +2805,13 @@
     if (e.ctrlKey && low === "m") { e.preventDefault(); toggleMini(); return; }
     if (e.ctrlKey && low === "a") { e.preventDefault(); toggleOnTop(); return; }   // like Winamp
     if (e.ctrlKey && low === "o") { e.preventDefault(); setMode("settings"); return; }   // settings (again: back to the bar)
-    if (e.ctrlKey && low === "f") { e.preventDefault(); if (S.mode !== "search") setMode("search"); else $("searchInput").focus(); return; }
+    if (e.ctrlKey && low === "f") {   // always a new search: the box is emptied and focused
+      e.preventDefault();
+      if (S.mode !== "search") setMode("search");
+      if ($("searchInput").value || S.search.query || S.nav.length) clearSearch();
+      $("searchInput").focus();
+      return;
+    }
     if (e.ctrlKey && (k === "=" || k === "+")) { e.preventDefault(); setZoomStep(1); return; }
     if (e.ctrlKey && k === "-") { e.preventDefault(); setZoomStep(-1); return; }
     if (e.ctrlKey && k === "0") { e.preventDefault(); setZoomStep(0); return; }
@@ -2064,6 +2831,7 @@
       case "v": toggleAv(); break;
       case "f": toggleFs(); break;
       case "p": setMode("queue"); break;
+      case "j": e.preventDefault(); openJump(); break;   // the J itself must not be typed into the box
       case "e":   // visualizer effect: all effects in full screen, the artwork modes otherwise
         if (S.fs && S.fsKind === "viz") cycleFsViz(e.shiftKey ? -1 : 1);
         else if (!S.pip) cycleViz();
@@ -2079,7 +2847,9 @@
     altAlone = false;
     const tag = (e.target.tagName || "").toLowerCase();
     const typing = tag === "select" || (tag === "input" && e.target.type !== "range" && e.target.type !== "checkbox");
-    if (typing && e.key !== "Escape" && e.key !== "F5" && e.key !== "F12") return;   // F5 and diagnostics work even while typing
+    const newSearch = e.ctrlKey && !e.altKey && String(e.key).toLowerCase() === "f";   // Ctrl+F works even while typing
+    if (typing && !newSearch && e.key !== "Escape" && e.key !== "F5" && e.key !== "F12") return;   // F5 and diagnostics work even while typing
+    if (typing && e.key === "Escape" && e.target.id === "queueFilter") { closeJump(); return; }
     if (typing && e.key === "Escape" && e.target.value) {   // Esc first empties the search or filter box
       if (e.target.id === "searchInput") { clearSearch(); return; }
       if (e.target.id === "libFilter") { e.target.value = ""; S.library.filter = ""; renderLibraryList(); return; }

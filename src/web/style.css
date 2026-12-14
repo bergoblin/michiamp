@@ -98,14 +98,13 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 .tb.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 
 #ctrl { display: flex; align-items: center; gap: 2px; }
+#stopBtn { width: 24px; }
 .cb { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--fg); }
 .cb:hover { background: var(--bg3); }
-.cb.sm { width: 27px; height: 28px; color: var(--fg2); }
+.cb.sm { width: 25px; height: 28px; color: var(--fg2); }
 .cb.sm svg { width: 17px; height: 17px; }
 .cb.sm:hover { color: var(--fg); }
 .cb.on, .cb.sm.on { color: var(--accent); }
-.cb.flash { animation: flash .6s; }
-@keyframes flash { 0% { color: var(--accent); transform: scale(1.2); } 100% { transform: scale(1); } }
 .cb.play { width: 36px; height: 36px; background: var(--fg); color: var(--bg); }
 .cb.play:hover { background: var(--accent); color: var(--accent-fg); }
 
@@ -115,6 +114,11 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; }
   min-width: 38px; text-align: center; flex: none; font-family: var(--font-lcd);
 }
 button.time:hover { opacity: 1; }
+/* Audio format, like the kbps / kHz boxes of classic players */
+.time.fmt { min-width: 0; font-size: 10px; opacity: .6; white-space: nowrap; letter-spacing: .02em; }
+#queueFilter { flex: 1; min-width: 0; margin: 0 8px; }
+.desc.health { color: var(--accent); }
+.desc.health.bad { color: #e5534b; }
 
 input[type=range] {
   -webkit-appearance: none; appearance: none;
@@ -132,7 +136,7 @@ input[type=range]::-webkit-slider-thumb {
 input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit-slider-thumb { opacity: 1; }
 #seek { flex: 1; min-width: 40px; }
 #volWrap { display: flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; }
-#vol { width: 76px; min-width: 36px; flex: 0 1 76px; }
+#vol { width: 56px; min-width: 36px; flex: 0 1 56px; }
 
 
 
@@ -164,6 +168,9 @@ h4 { margin: 14px 0 2px; font-size: 11px; text-transform: uppercase; letter-spac
 .item .tx { min-width: 0; }
 .item .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg2); font-size: 12px; }
+.listRow .tx { min-width: 0; }
+.listRow .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.listRow .s { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg2); font-size: 12px; }
 .item .d { color: var(--fg2); font-size: 12px; font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
 .secTitle { font-size: 12px; font-weight: 600; color: var(--fg2); margin: 12px 0 4px; }
 
@@ -180,6 +187,10 @@ h4 { margin: 14px 0 2px; font-size: 11px; text-transform: uppercase; letter-spac
 /* Equalizer */
 .eqHead { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .chk { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.eqKeys { margin: 0; }
+.key.wide { width: auto; padding: 0 9px; font: 700 10px/1 inherit; letter-spacing: .08em; }
+.key.wide span { margin-top: 5px; }
+.eqTag { font-size: 10px; color: var(--accent); border: 1px solid var(--accent); border-radius: 8px; padding: 0 6px; line-height: 15px; white-space: nowrap; }
 #eqCurve { width: 100%; height: 56px; display: block; background: var(--bg2); border-radius: 6px; margin-bottom: 8px; }
 #eqSliders { display: flex; justify-content: space-between; gap: 2px; padding: 4px 0 8px; }
 .band { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 1; min-width: 0; }
@@ -308,6 +319,9 @@ button.crumb:hover { background: var(--bg2); color: var(--fg); }
 .listRow .cover svg { width: 18px; height: 18px; }
 .listRow.playing .t { color: var(--accent); }
 .listHead { display: flex; align-items: center; gap: 8px; padding: 2px 0 10px; }
+.paneHead.sub { margin-top: 14px; border-top: 1px solid var(--bg3); padding-top: 10px; }
+.listRow .acts { display: flex; gap: 2px; }
+.listHead .link { white-space: nowrap; }
 .listHead .name { font-weight: 700; font-size: 15px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* popup menu and dialog */
@@ -389,7 +403,7 @@ button.crumb:hover { background: var(--bg2); color: var(--fg); }
 .aboutLogo { width: clamp(64px, 15vmin, 156px); height: auto; aspect-ratio: 1; display: block; margin-bottom: .6em; }
 
 /* ================= L/R balance in the bar (Winamp style) ================= */
-#balance { width: 56px; flex: 0 0 56px; margin-left: 8px; }
+#balance { width: 40px; flex: 0 0 40px; margin-left: 5px; }
 #balance::-webkit-slider-runnable-track {
   background:
     linear-gradient(var(--fg2), var(--fg2)) center / 1px 100% no-repeat,
@@ -397,6 +411,27 @@ button.crumb:hover { background: var(--bg2); color: var(--fg); }
 }
 #balance::-webkit-slider-thumb { width: 10px; height: 10px; margin-top: -3px; opacity: .9; }
 .fitHide { display: none !important; }
+/* Shuffle and repeat as keys with a light, like hi-fi buttons: off, on, and for repeat one a split light and a "1" */
+.keys { display: inline-flex; gap: 2px; padding: 2px; margin: 0 1px 0 3px; border-radius: 7px; background: var(--bg2); border: 1px solid var(--bg3); flex: none; }
+.key { position: relative; width: 22px; height: 24px; border-radius: 5px; display: grid; place-items: center; color: var(--fg2);
+  background: linear-gradient(var(--bg3), var(--bg2)); }
+.key:hover { color: var(--fg); }
+.key svg { width: 14px; height: 14px; margin-top: 4px; }
+.key .led { position: absolute; top: 3px; left: 50%; width: 11px; height: 3px; margin-left: -5.5px; border-radius: 2px; background: var(--fg2); opacity: .25; }
+.key.on, .key.one { color: var(--fg); }
+.key.on .led, .key.one .led { background: var(--accent); opacity: 1; box-shadow: 0 0 5px var(--accent); }
+.key.one .led { width: 4px; }
+.key.one .led::after { content: ""; position: absolute; left: 7px; top: 0; width: 4px; height: 3px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 5px var(--accent); }
+.key .one { display: none; position: absolute; right: 2px; bottom: 1px; font: 700 8px/1 var(--font-lcd, monospace); color: var(--accent); }
+.key.one .one { display: block; }
+.key.blink .led { animation: ledBlink .5s; }
+@keyframes ledBlink { 0%, 50% { filter: brightness(1.8); } 100% { filter: none; } }
+/* Like and dislike together */
+.rate { display: inline-flex; align-items: center; flex: none; border-radius: 14px; background: var(--bg2); border: 1px solid var(--bg3); }
+.rate .cb.sm { width: 22px; height: 24px; }
+.rate .cb.sm svg { width: 15px; height: 15px; }
+.rate .cb.sm + .cb.sm { border-left: 1px solid var(--bg3); border-radius: 0 12px 12px 0; }
+.rate .cb.sm:first-child { border-radius: 12px 0 0 12px; }
 
 /* ================= Mini player ================= */
 #miniRestore { display: none; }
@@ -411,6 +446,7 @@ body.mini #prog { grid-column: 1 / span 2; grid-row: 2; gap: 4px; }
 body.mini #titleBox { font-size: 13px; }
 body.mini #sub { font-size: 11px; }
 body.mini .time { min-width: 32px; font-size: 11px; }
+body.mini .time.fmt { display: none; }
 body.mini #tools, body.mini #panel, body.mini #menubar { display: none !important; }
 /* Video over the artwork: the artwork underneath is hidden, so none of its edge can show at the rounded corners */
 #art.pipOn { background: transparent !important; border-color: transparent !important; box-shadow: none !important; }
@@ -429,15 +465,37 @@ body.mini .cb { width: 28px; height: 28px; }
 #fsViz.idle #fsCtl { opacity: 0; pointer-events: none; }
 .fsRow { display: flex; align-items: center; gap: 10px; }
 .fsBtns { margin-top: 8px; }
-.fsT { font-variant-numeric: tabular-nums; font-size: 12px; opacity: .85; min-width: 44px; text-align: center; }
+.fsT { font-variant-numeric: tabular-nums; font-size: 12px; opacity: .85; margin: 0 8px; white-space: nowrap; }
+.fsMid { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; min-width: 0; }
+.fsBarInfo { display: flex; align-items: center; gap: 10px; min-width: 0; max-width: 46%; }
+.fsBarInfo[hidden] { display: none; }
+#fsBarArt { width: 40px; height: 40px; flex: none; border-radius: 4px; object-fit: cover; background: #222; }
+.fsBarMeta { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+#fsBarTitle { font-size: 14px; font-weight: 600; color: #f2f2f5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#fsBarSub { font-size: 12.5px; color: #b8b8c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fsRate { display: inline-flex; border-radius: 18px; background: rgba(255,255,255,.08); }
+#fsCtl .fsRate button { width: 36px; height: 34px; }
+#fsCtl .fsRate button:first-child { border-radius: 17px 0 0 17px; }
+#fsCtl .fsRate button + button { border-left: 1px solid rgba(255,255,255,.15); border-radius: 0 17px 17px 0; }
+#fsCtl .fsMore { background: rgba(255,255,255,.1); }
+#fsCtl .fsSm svg { width: 20px; height: 20px; }
+/* Repeat and shuffle keys over the dark full screen background */
+.fsKeys { background: rgba(255,255,255,.06); border-color: rgba(255,255,255,.12); }
+#fsCtl .key { width: 32px; height: 28px; border-radius: 5px; background: transparent; color: #c9c9d2; }
+#fsCtl .key svg { width: 16px; height: 16px; }
+#fsCtl .key.on, #fsCtl .key.one { color: #fff; }
+/* Small screens: the full screen bar drops its least needed parts so every button stays reachable */
+@media (max-width: 900px) { #fsModeName, #fsCtl .fxCaret, .fsT { display: none; } #fsCtl .fsMode { padding: 0 10px; } }
+@media (max-width: 720px) { .fsKeys, #fsVol, #fsCtl [data-fs="stop"], #fsBarArt { display: none; } }
 #fsSeek { flex: 1; }
-.fsVolWrap { display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; }
-#fsVol { width: 110px; }
+.fsVolWrap { display: inline-flex; align-items: center; gap: 4px; }
+#fsVol { width: 90px; }
 #fsCtl button { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: #f2f2f5; }
 #fsCtl button:hover { background: rgba(255,255,255,.14); }
 #fsCtl button svg { width: 22px; height: 22px; }
 #fsCtl .fsPlay { width: 48px; height: 48px; background: #f2f2f5; color: #000; }
 #fsCtl button.on { color: var(--accent); }
+#fsCtl .fsRow { gap: 6px; }
 #fsCtl button[hidden] { display: none; }
 #fsCtl .fsPlay:hover { background: var(--accent); color: var(--accent-fg); }
 #fsCtl .fsMode { width: auto; height: 36px; border-radius: 18px; padding: 0 14px 0 10px; display: inline-flex; gap: 8px; font-size: 13px; background: rgba(255,255,255,.1); }
