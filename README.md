@@ -74,8 +74,11 @@ YouTube Music account (Premium works too: no ads).
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/equalizer.png" width="420" alt="Equalizer">
+  <img src="docs/screenshots/playlists.png" width="420" alt="Playlist editor with your YouTube Music playlists">
   &nbsp;
+  <img src="docs/screenshots/equalizer.png" width="420" alt="Equalizer with presets and AUTO">
+</p>
+<p align="center">
   <img src="docs/screenshots/mini-player.png" width="380" alt="Mini player">
 </p>
 
