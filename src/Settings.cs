@@ -18,7 +18,6 @@ namespace Michiamp
         public static readonly string[] Languages = { "es", "en", "pt", "fr", "de", "it", "ru", "ja", "zh", "ko" };
         public bool MinimizeToTray = false;
         public int Balance = 0;
-        public int MiniX = int.MinValue, MiniY = int.MinValue;   // mini player position
         public string Skin = "";             // "" | builtin:file.css | user:file.css
         public bool CloseToTray = false;
         public bool AlwaysOnTop = false;
@@ -92,8 +91,6 @@ namespace Michiamp
                 if (d.TryGetValue("language", out v) && (v == "auto" || Array.IndexOf(Languages, v) >= 0)) s.Language = v;
                 s.MinimizeToTray = ReadBool(d, "minimizeToTray", s.MinimizeToTray);
                 s.Balance = Math.Max(-100, Math.Min(100, ReadInt(d, "balance", 0)));
-                s.MiniX = ReadInt(d, "miniX", s.MiniX);
-                s.MiniY = ReadInt(d, "miniY", s.MiniY);
                 if (d.TryGetValue("skin", out v) && IsValidSkin(v)) s.Skin = v;
                 if (s.Skin == "builtin:winamp.css") s.Skin = "builtin:classic-amp.css";   // theme renamed before the first public release
                 if (d.TryGetValue("videoQuality", out v) && Array.IndexOf(Qualities, v) >= 0) s.VideoQuality = v;
@@ -149,8 +146,6 @@ namespace Michiamp
                     "mediaKeys=" + B(MediaKeys),
                     "minimizeToTray=" + B(MinimizeToTray),
                     "balance=" + Balance.ToString(ci),
-                    "miniX=" + MiniX.ToString(ci),
-                    "miniY=" + MiniY.ToString(ci),
                     "videoQuality=" + VideoQuality,
                     "eq=" + Eq,
                     "zoom=" + Zoom.ToString("0.##", ci),

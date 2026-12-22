@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
@@ -248,8 +249,9 @@ namespace Michiamp
             CoreWebView2 c = Ytm;
             c.Settings.IsStatusBarEnabled = false;
             c.Settings.AreDefaultContextMenusEnabled = false;
-            c.Settings.AreDefaultScriptDialogsEnabled = false;   // no "Leave site?" or other dialogs
-            c.ScriptDialogOpening += (s, e) => { try { e.Accept(); } catch { } };
+            // No dialogs from the page: "Leave site?" is accepted; any other question is answered with Cancel
+            c.Settings.AreDefaultScriptDialogsEnabled = false;
+            c.ScriptDialogOpening += (s, e) => { try { if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) e.Accept(); } catch { } };
 #if !DEBUG
             c.Settings.AreDevToolsEnabled = false;
 #endif
@@ -393,6 +395,16 @@ namespace Michiamp
                     if (arg.StartsWith("https://music.youtube.com/", StringComparison.Ordinal) && arg.Length < 300)
                         try { Clipboard.SetText(arg); } catch { }
                     break;
+                case "share":   // "link <tab> title": the share window of Windows (only YouTube Music links)
+                    {
+                        string[] sp = arg.Split('\t');
+                        if (sp.Length == 2 && sp[0].Length < 300 && sp[0].StartsWith("https://music.youtube.com/", StringComparison.Ordinal))
+                        {
+                            if (_share == null) _share = new ShareWindow(this);
+                            if (!_share.Show(sp[0], sp[1])) PostShell("n");   // not available: the interface copies the link
+                        }
+                    }
+                    break;
                 case "openThemes":
                     Settings.EnsureThemesFolder();
                     try { Directory.CreateDirectory(Settings.ThemesFolder); Process.Start("explorer.exe", "\"" + Settings.ThemesFolder + "\""); } catch { }
@@ -504,19 +516,32 @@ namespace Michiamp
             catch { PostShell("N"); }
         }
 
-        /// <summary>Reads the local playlists (playlists.json) as raw JSON.</summary>
+        /// <summary>Reads the local playlists (playlists.json) as raw JSON. If the file is damaged it is kept aside
+        /// (playlists.damaged.json) and the previous version (.bak) takes its place.</summary>
         private static string LoadPlaylists()
+        {
+            string path = Settings.PlaylistsPath, bak = path + ".bak";
+            if (!File.Exists(path)) return "[]";
+            string j = ReadJsonArray(path);
+            if (j != null) return j;
+            try { File.Copy(path, Path.Combine(Settings.Folder, "playlists.damaged.json"), true); } catch { }
+            j = ReadJsonArray(bak);
+            if (j == null) return "[]";
+            try { File.Copy(bak, path, true); } catch { }
+            return j;
+        }
+
+        /// <summary>Text of a file that holds a complete JSON array, or null.</summary>
+        private static string ReadJsonArray(string path)
         {
             try
             {
-                if (File.Exists(Settings.PlaylistsPath))
-                {
-                    string j = File.ReadAllText(Settings.PlaylistsPath);
-                    if (j.Length > 0 && j.Length < 5000000 && j.TrimStart().StartsWith("[")) return j;
-                }
+                string j = File.ReadAllText(path);
+                if (j.Length >= 5000000) return null;
+                using (JsonDocument d = JsonDocument.Parse(j))
+                    return d.RootElement.ValueKind == JsonValueKind.Array ? j : null;
             }
-            catch { }
-            return "[]";
+            catch { return null; }
         }
 
         /// <summary>Saves the local playlists (playlists.json).</summary>
@@ -974,6 +999,9 @@ namespace Michiamp
             if (on)
             {
                 _preMiniState = WindowState;
+                // The mini player appears where the window is (its visible top left corner); the user moves it from there
+                MeasureFrameInsets();
+                Point at = WindowState == FormWindowState.Normal ? new Point(Left + _inset.Left, Top + _inset.Top) : Screen.FromControl(this).WorkingArea.Location;
                 if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
                 _preMiniBounds = Bounds;
                 SaveBounds();
@@ -983,19 +1011,13 @@ namespace Michiamp
                 MaximizeBox = false;
                 float sc = ScaleFactor;
                 var sz = new Size((int)Math.Round(MiniW * sc), (int)Math.Round(MiniH * sc));
-                Rectangle wa = Screen.FromControl(this).WorkingArea;
-                Point loc = new Point(wa.Right - sz.Width - 16, wa.Bottom - sz.Height - 16);
-                if (_s.MiniX != int.MinValue)
-                {
-                    var r = new Rectangle(_s.MiniX, _s.MiniY, sz.Width, sz.Height);
-                    foreach (Screen scr in Screen.AllScreens) if (scr.WorkingArea.IntersectsWith(r)) { loc = r.Location; break; }
-                }
+                Rectangle wa = Screen.FromPoint(at).WorkingArea;   // kept inside the screen it is on
+                Point loc = new Point(Math.Max(wa.Left, Math.Min(at.X, wa.Right - sz.Width)), Math.Max(wa.Top, Math.Min(at.Y, wa.Bottom - sz.Height)));
                 Bounds = new Rectangle(loc, sz);
                 try { int round = 2; DwmSetWindowAttribute(Handle, 33, ref round, 4); } catch { }
             }
             else
             {
-                SaveMiniPos();
                 _mini = false;
                 _shell.ZoomFactor = _s.Zoom;
                 MaximizeBox = true;
@@ -1037,14 +1059,6 @@ namespace Michiamp
                 _inset = new Padding(Math.Max(0, fr.left - wr.left), Math.Max(0, fr.top - wr.top), Math.Max(0, wr.right - fr.right), Math.Max(0, wr.bottom - fr.bottom));
             }
             catch { }
-        }
-
-        /// <summary>Remembers where the mini player was placed.</summary>
-        private void SaveMiniPos()
-        {
-            if (!_mini) return;
-            _s.MiniX = Left; _s.MiniY = Top;
-            _dirty = true;
         }
 
         /// <summary>Changes the interface size (100-200 %) keeping the window on screen.</summary>
@@ -1336,7 +1350,6 @@ namespace Michiamp
                 m.Result = (IntPtr)1;
                 return;
             }
-            if (m.Msg == WM_EXITSIZEMOVE && _mini) SaveMiniPos();
 
             const int WM_SIZING = 0x0214;
             if (m.Msg == WM_SIZING && !_fullScreen && !_mini && m.LParam != IntPtr.Zero)
@@ -1700,6 +1713,8 @@ namespace Michiamp
         private const string LoginUrl = "https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=" +
             "https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 
+        private ShareWindow _share;
+
         /// <summary>Opens the Google sign-in in a separate window that shares the YouTube Music session.</summary>
         private async void OpenLogin()
         {
@@ -1717,6 +1732,18 @@ namespace Michiamp
             wv.Dock = DockStyle.Fill;
             wv.DefaultBackgroundColor = f.BackColor;
             f.Controls.Add(wv);
+            // Address bar: always shows which site is really on screen (only to read, it cannot be typed in)
+            var address = new Label();
+            address.Dock = DockStyle.Top;
+            address.Height = (int)(34 * sc);
+            address.Padding = new Padding((int)(12 * sc), 0, (int)(12 * sc), 0);
+            address.TextAlign = ContentAlignment.MiddleLeft;
+            address.AutoEllipsis = true;
+            address.UseMnemonic = false;
+            address.Font = new Font("Segoe UI", 9.5f * sc * 96f / 72f, FontStyle.Regular, GraphicsUnit.Pixel);
+            address.BackColor = _s.IsDark ? Color.FromArgb(0x24, 0x24, 0x2B) : Color.FromArgb(0xEC, 0xEC, 0xF0);
+            address.ForeColor = _s.IsDark ? Color.FromArgb(0xE8, 0xE8, 0xEE) : Color.FromArgb(0x20, 0x20, 0x26);
+            f.Controls.Add(address);
             _loginForm = f;
             bool signedIn = false;
             f.FormClosed += (s, e) =>
@@ -1733,12 +1760,26 @@ namespace Michiamp
                 DwmSetWindowAttribute(f.Handle, 20, ref dark, 4);
                 await wv.EnsureCoreWebView2Async(_env);
                 wv.CoreWebView2.Settings.AreDevToolsEnabled = false;
-                wv.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; wv.CoreWebView2.Navigate(e.Uri); };
+                // Links that ask for another window: Google's stay here, the rest (help, terms...) open in the browser.
+                // Moving on to another site in this window is allowed: company accounts sign in on their own page.
+                wv.CoreWebView2.NewWindowRequested += (s, e) =>
+                {
+                    e.Handled = true;
+                    if (IsAllowedHost(e.Uri)) wv.CoreWebView2.Navigate(e.Uri); else OpenExternal(e.Uri);
+                };
+                wv.CoreWebView2.NavigationStarting += (s, e) =>
+                {
+                    if (!e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && e.Uri != "about:blank") e.Cancel = true;
+                };
                 wv.CoreWebView2.SourceChanged += (s, e) =>
                 {
                     // When Google returns to YouTube Music the session is saved: close.
                     Uri u;
-                    if (Uri.TryCreate(wv.CoreWebView2.Source, UriKind.Absolute, out u) && u.Host == "music.youtube.com") { signedIn = true; f.Close(); }
+                    if (!Uri.TryCreate(wv.CoreWebView2.Source, UriKind.Absolute, out u)) return;
+                    if (u.Host == "music.youtube.com") { signedIn = true; f.Close(); return; }
+                    if (u.Host.Length == 0) return;
+                    f.Text = Strings.Get(_s.ResolvedLanguage, "signIn") + " - " + u.Host;
+                    address.Text = "\U0001F512  https://" + u.Host + u.AbsolutePath;
                 };
                 wv.CoreWebView2.Navigate(LoginUrl);
             }
@@ -1792,7 +1833,6 @@ namespace Michiamp
                 return;
             }
             if (_fullScreen) SetFullScreen(false, _fsKind);
-            SaveMiniPos();
             SaveBounds();
             SaveSession();
             base.OnFormClosing(e);

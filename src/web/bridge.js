@@ -41,12 +41,45 @@
   let resumeAt = params.has("mb_resume") && isFinite(+params.get("mb_resume")) ? +params.get("mb_resume") : null;
   let userIntent = false;
 
+  const adOn = () => { const mp = player(); return !!(mp && mp.classList && mp.classList.contains("ad-showing")); };
+  // Position and length of the song. YouTube's player knows them; the media element can keep counting from the
+  // song before (it is reused between songs), so it is only the backup, and the source while an ad plays.
+  function clock() {
+    const v = video(), mp = player();
+    const vd = v && isFinite(v.duration) ? v.duration : 0, own = { time: v ? v.currentTime : 0, dur: vd };
+    if (v && adOn()) return own;
+    try {
+      const time = mp.getCurrentTime(), dur = mp.getDuration();
+      if (isFinite(time) && dur > 0) return { time, dur };
+    } catch (e) { }
+    return own;
+  }
+
+  // Jump to a second. Through YouTube's player when it can (it keeps its own state right), then checked a few
+  // times: YouTube sometimes ignores a jump while it is busy loading, so it is asked again until it gets there.
+  // Another jump, another song or previous / next end the checks.
+  let seekSeq = 0;
   function seekTo(sec) {
     sec = Math.max(0, +sec || 0);
-    const mp = player();
-    try { if (mp && mp.seekTo) { mp.seekTo(sec, true); return; } } catch (e) { }
-    const v = video();
-    if (v) v.currentTime = sec;
+    if (adOn()) return;                                             // ads are never skipped or moved
+    const seq = ++seekSeq, id = currentId(), at = performance.now();
+    const go = direct => {
+      const mp = player(), v = video();
+      try { if (!direct && mp && mp.seekTo) { mp.seekTo(sec, true); return; } } catch (e) { }
+      if (v) try { v.currentTime = sec; } catch (e) { }
+    };
+    go(false);
+    const first = video();
+    if (first) first.addEventListener("seeked", () => setTimeout(report, 0), { once: true });
+    [400, 1000, 1900, 3000].forEach((ms, n) => setTimeout(() => {
+      if (seq !== seekSeq || currentId() !== id || adOn()) return;
+      const v = video(), c = clock();
+      const there = c.time > sec - 2.5 && c.time < sec + (performance.now() - at) / 1000 + 2.5;
+      if (there) { seekSeq++; report(); return; }
+      if (v && v.seeking) return;                                   // on its way: look again later
+      // Last try: the media itself, only when it counts the same time as the player
+      go(n === 3 && !!v && Math.abs(v.currentTime - c.time) < 1);
+    }, ms));
   }
 
   document.addEventListener("play", e => {
@@ -329,15 +362,21 @@
       setTimeout(updateCtl, 200);
     });
     const sk = c.querySelector("#mb-seek");
+    // Dragging only moves the bar; the song jumps once, where it is let go
     const seekAt = e => {
-      const r = sk.getBoundingClientRect(), v = video();
-      const f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-      const d = v && isFinite(v.duration) ? v.duration : 0;
-      if (d) { seekTo(f * d); c.querySelector("#mb-fill").style.width = (f * 100) + "%"; }
+      const r = sk.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      c.querySelector("#mb-fill").style.width = (f * 100) + "%";
+      return f;
     };
-    sk.addEventListener("pointerdown", e => { seeking = true; sk.setPointerCapture(e.pointerId); seekAt(e); });
+    sk.addEventListener("pointerdown", e => { if (e.button) return; seeking = true; sk.setPointerCapture(e.pointerId); seekAt(e); });
     sk.addEventListener("pointermove", e => { if (seeking) seekAt(e); });
-    sk.addEventListener("pointerup", () => { seeking = false; });
+    sk.addEventListener("pointerup", e => {
+      if (!seeking) return;
+      seeking = false;
+      const d = clock().dur;
+      if (d) seekTo(seekAt(e) * d);
+    });
+    sk.addEventListener("lostpointercapture", () => { seeking = false; });
     // Volume: changed through Michiamp, which shows the percentage
     const vs = c.querySelector("#mb-vol");
     const volAt = e => {
@@ -369,7 +408,7 @@
     // The song (from the same data as Michiamp's bar, with its backups)
     let st = null;
     try { st = readState(); } catch (e) { }
-    const cur = v ? v.currentTime : (st ? st.time : 0), d = v && isFinite(v.duration) && v.duration ? v.duration : (st ? st.dur : 0);
+    const { time: cur, dur: d } = clock();
     c.querySelector("#mb-time").textContent = `${fmt(cur)} / ${fmt(d)}`;
     if (!seeking) c.querySelector("#mb-fill").style.width = (d ? cur / d * 100 : 0) + "%";
     const playing = v ? !v.paused : !!(st && st.playing);
@@ -568,7 +607,7 @@
     vizOn = on;
     clearInterval(vizTimer);
     vizTimer = 0;
-    if (on && ensureGraph()) vizTimer = setInterval(vizFrame, vizFast ? 33 : 40);
+    if (on && ensureGraph()) vizTimer = setInterval(vizFrame, vizFast ? 20 : 40);   // full screen: 50 per second
   }
 
   // ------------------------------------------------------------ Video quality
@@ -700,8 +739,7 @@
     let loggedIn = null;
     try { if (window.ytcfg && ytcfg.get) loggedIn = !!ytcfg.get("LOGGED_IN"); } catch (e) { }
 
-    let dur = v && isFinite(v.duration) ? v.duration : 0;
-    if (!dur) { try { dur = +mp.getDuration() || 0; } catch (e) { } }
+    const { time: curTime, dur } = clock();
     const hasTrack = !!(title && (v || mp) && (dur > 0 || videoId));
     if (hasTrack) mark("song", md && md.title ? "ok" : "alt");
     else if (videoId) mark("song", "fail");
@@ -710,8 +748,6 @@
     const ad = !!(mp && mp.classList && mp.classList.contains("ad-showing"));
     const { year, artistId, albumId } = songLinks(videoId);
     const likeEl = likeRenderer();
-    let curTime = v ? v.currentTime : 0;
-    if (!v) { try { curTime = +mp.getCurrentTime() || 0; } catch (e) { } }
     let playing = !!(v && !v.paused && !v.ended);
     if (!v) { try { playing = mp.getPlayerState() === 1; } catch (e) { } }
 
@@ -809,7 +845,7 @@
     setTimeout(report, 150);
   }
   function skip(dir) {
-    navSeq++; userIntent = true; resumeAt = null;
+    navSeq++; seekSeq++; userIntent = true; resumeAt = null;
     if (click(dir > 0 ? "ytmusic-player-bar .next-button" : "ytmusic-player-bar .previous-button")) { mark("skip", "ok"); return; }
     try { const mp = player(); if (dir > 0) mp.nextVideo(); else mp.previousVideo(); mark("skip", "alt"); } catch (e) { mark("skip", "fail"); }
   }
@@ -878,8 +914,9 @@
       : ["#button-shape-dislike button", "button.dislike, .dislike button, .dislike", "#button-shape-dislike"];
     let b = null;
     for (const s of sel) { b = lb && lb.querySelector(s); if (b) break; }
-    if (b) { b.click(); mark("like", "ok"); return; }
     const id = currentId();
+    // (a song whose like was changed here, not with that button, goes on with the service: the button does not know)
+    if (b && altLike[id] == null) { b.click(); mark("like", "ok"); return; }
     if (!id) return;
     const now = altLike[id] != null ? altLike[id] : ((lb && lb.getAttribute("like-status")) || "INDIFFERENT");
     const next = now === kind ? "INDIFFERENT" : kind;
@@ -1054,10 +1091,22 @@
     return best.url || "";
   }
 
+  // Like findKey, but not inside menus: their "Start radio", "Play next"... are not what the item plays
+  function findOwn(obj, key, depth) {
+    depth = depth || 0;
+    if (!obj || typeof obj !== "object" || depth > 30) return null;
+    if (Object.prototype.hasOwnProperty.call(obj, key)) return obj[key];
+    for (const k in obj) {
+      if (/menu/i.test(k)) continue;
+      const r = findOwn(obj[k], key, depth + 1);
+      if (r) return r;
+    }
+    return null;
+  }
   function targetOf(r) {
-    const we = findKey(r, "watchEndpoint");
+    const we = findOwn(r, "watchEndpoint");
     if (we && we.videoId) return { v: we.videoId, l: we.playlistId || "" };
-    const wpe = findKey(r, "watchPlaylistEndpoint");
+    const wpe = findOwn(r, "watchPlaylistEndpoint");
     if (wpe && wpe.playlistId) return { l: wpe.playlistId };
     if (r.playlistItemData && r.playlistItemData.videoId) return { v: r.playlistItemData.videoId };
     const be = r.navigationEndpoint && r.navigationEndpoint.browseEndpoint;
@@ -1159,16 +1208,21 @@
   }
   async function library(kind) {
     if (!LIBRARY[kind]) kind = "playlists";
+    const read = r => {
+      const items = libItems(r);
+      if (kind === "liked") for (const x of items) if (x.t && x.t.v) { x.v = x.t.v; x.liked = true; }   // can be taken out
+      return items;
+    };
     const out = { kind, items: [] };
     try {
       let res = await innertube("browse", { browseId: LIBRARY[kind] }, true);
-      out.items = libItems(res);
+      out.items = read(res);
       // Long lists (e.g. whole albums uploaded from CDs) come in pages: show the first one at once, then the rest
       const seen = new Set(out.items.map(x => (x.t && x.t.v) || x.b || x.title));
       for (let page = 1, next = nextPage(res); next && page < 50; page++, next = nextPage(res)) {
         post("Y" + JSON.stringify(Object.assign({ partial: true }, out)));
         res = await innertube("browse", next.body, true, next.query);
-        const more = libItems(res).filter(x => { const k = (x.t && x.t.v) || x.b || x.title; if (seen.has(k)) return false; seen.add(k); return true; });
+        const more = read(res).filter(x => { const k = (x.t && x.t.v) || x.b || x.title; if (seen.has(k)) return false; seen.add(k); return true; });
         if (!more.length) break;
         out.items = out.items.concat(more);
       }
@@ -1194,15 +1248,29 @@
     const out = { id, header: null, sections: [] };
     try {
       const res = await innertube("browse", { browseId: id }, true);
+      // Playlists of the user: each song carries the id of its entry (set), needed to take it out
+      const own = /^VLPL/.test(id) && !!findKey(res, "musicEditablePlaylistDetailHeaderRenderer");
+      if (own) out.own = true;
+      const row = r => {
+        const it = listItem(r), set = /^VLPL/.test(id) && r.playlistItemData && r.playlistItemData.playlistSetVideoId;
+        if (set && (own || /ACTION_REMOVE_VIDEO/.test(JSON.stringify(r.menu || {})))) { it.set = set; it.v = r.playlistItemData.videoId || (it.t && it.t.v) || ""; }
+        if (id === "VLLM") { it.v = (r.playlistItemData && r.playlistItemData.videoId) || (it.t && it.t.v) || ""; it.liked = !!it.v; }   // taken out by removing its like
+        return it;
+      };
       const hdr = findKey(res, "musicImmersiveHeaderRenderer") || findKey(res, "musicResponsiveHeaderRenderer")
         || findKey(res, "musicDetailHeaderRenderer") || findKey(res, "musicVisualHeaderRenderer");
       if (hdr) {
-        const wpe = findKey(hdr, "watchPlaylistEndpoint"), we = findKey(hdr, "watchEndpoint");
+        // What "Play" plays: the playlist itself (VL... pages); else the header's own play button. Never an
+        // endpoint from its menu, and never a radio (RD...): those play other, similar songs.
+        const wpe = findOwn(hdr, "watchPlaylistEndpoint"), we = findOwn(hdr, "watchEndpoint");
+        const ok = l => !!l && !/^RD/.test(l);
         out.header = {
           title: runsText(hdr.title),
           sub: [runsText(hdr.subtitle), runsText(hdr.straplineTextOne), runsText(hdr.secondSubtitle)].filter(Boolean).join(" • "),
           thumb: thumbOf(hdr.thumbnail || hdr.foregroundThumbnail || {}),
-          play: wpe && wpe.playlistId ? { l: wpe.playlistId } : (we && we.videoId ? { v: we.videoId, l: we.playlistId || "" } : null)
+          play: /^VL/.test(id) ? { l: id.slice(2) }
+            : wpe && ok(wpe.playlistId) ? { l: wpe.playlistId }
+            : we && we.videoId && (!we.playlistId || ok(we.playlistId)) ? { v: we.videoId, l: we.playlistId || "" } : null
         };
       }
       let shuffleAll = "";
@@ -1210,10 +1278,11 @@
         for (const c of sl.contents || []) {
           const shelf = c.musicShelfRenderer || c.musicPlaylistShelfRenderer;
           if (shelf) {
-            let items = (shelf.contents || []).map(x => x.musicResponsiveListItemRenderer).filter(Boolean).map(listItem).filter(x => x.title && (x.t || x.b));
+            let items = (shelf.contents || []).map(x => x.musicResponsiveListItemRenderer).filter(Boolean).map(row).filter(x => x.title && (x.t || x.b));
             // YouTube's own "Shuffle all" row: Michiamp's Play/Shuffle buttons replace it
             const action = items.find(isShuffleRow);
             if (action) { shuffleAll = shuffleAll || action.t.l; items = items.filter(x => x !== action); }
+            if (items.some(x => x.set)) { out.own = true; out.more = !!nextPage(shelf); }
             if (items.length) out.sections.push({ title: runsText(shelf.title), items, more: findKey(shelf.bottomEndpoint || {}, "browseId") || "" });
           } else if (c.musicCarouselShelfRenderer) {
             const r = c.musicCarouselShelfRenderer;
@@ -1229,7 +1298,7 @@
         if (out.sections.length) mark("pages", "alt");
       } else mark("pages", "ok");
       // Page without a "play" button in its header: use the "Shuffle all" list or the first song's list
-      const first = out.sections.length && out.sections[0].items.find(x => x.t && x.t.l);
+      const first = out.sections.length && out.sections[0].items.find(x => x.t && x.t.l && !/^RD/.test(x.t.l));
       const play = shuffleAll ? { l: shuffleAll } : (first ? { l: first.t.l } : null);
       if (!out.header && play) out.header = { title: "", sub: "", thumb: "", play };
       else if (out.header && !out.header.play) out.header.play = play;
@@ -1385,6 +1454,11 @@
           await editPlaylist(o.id, [a]);
           break;
         }
+        case "like":
+          if (!/^[\w-]{6,20}$/.test(o.v || "")) throw new Error("bad id");
+          await innertube(o.on ? "like/like" : "like/removelike", { target: { videoId: o.v } }, true);
+          if (o.v === currentId()) { altLike[o.v] = o.on ? "LIKE" : "INDIFFERENT"; report(); }   // the button of the song that is playing
+          break;
         case "delete": await innertube("playlist/delete", { playlistId: plId(o.id) }, true); break;
         default: throw new Error("unknown op");
       }

@@ -199,7 +199,7 @@
     $("dislikeUse").setAttribute("href", like === "DISLIKE" ? "#i-dislike" : "#i-dislike-o");
     $("dislikeBtn").classList.toggle("on", like === "DISLIKE");
     renderFsInfo();
-    $("addBtn").hidden = !(d && d.hasTrack && d.videoId);
+    $("addBtn").hidden = $("shareBtn").hidden = !(d && d.hasTrack && d.videoId);
 
     const v = curVol();
     const muted = !!(st && (st.muted || v === 0));
@@ -270,7 +270,8 @@
       setFill(seek);
       if (S.fs && S.fsKind === "viz") {
         $("fsTime").textContent = `${fmt(cur)} / ${fmt(dur)}`;
-        $("fsCur").textContent = fmt(cur); $("fsDur").textContent = fmt(dur);
+        if (!S.fsSeeking) $("fsCur").textContent = fmt(cur);
+        $("fsDur").textContent = fmt(dur);
         if (!S.fsSeeking) { $("fsSeek").value = dur ? Math.round(cur / dur * 1000) : 0; setFill($("fsSeek")); }
         $("fsPlayUse").setAttribute("href", d.playing ? "#i-pause" : "#i-play");
       }
@@ -355,8 +356,6 @@
     const b = e.target.closest("button[data-fx]");
     if (b) { setFsViz(b.dataset.fx, false); toggleFxMenu(false); }
   });
-  $("fsSeek").addEventListener("input", e => { S.fsSeeking = true; setFill(e.target); });
-  $("fsSeek").addEventListener("change", e => { S.fsSeeking = false; seekFrac(+e.target.value / 1000); });
   $("fsVol").addEventListener("input", e => { S.volDragging = true; setVol(+e.target.value, true); });
   $("fsVol").addEventListener("change", () => { S.volDragging = false; });
   $("fsViz").addEventListener("wheel", e => { e.preventDefault(); setVol(curVol() + wheelVol(e), true); }, { passive: false });
@@ -371,7 +370,7 @@
 
   // Report the minimum window width that shows every control (the window cannot get narrower).
   // If the controls still do not fit (e.g. while the minimum is being applied), hide them by priority.
-  const FIT_ORDER = ["balance", "stopBtn", "rateBtns", "addBtn"];
+  const FIT_ORDER = ["balance", "stopBtn", "shareBtn", "rateBtns", "addBtn"];
   let lastMinW = 0;
   function fitCtrl() {
     const ctrl = $("ctrl");
@@ -380,7 +379,7 @@
     const cw = ctrl.clientWidth;
     if (cw > 0) {
       // Measure with every optional button counted, so the minimum stays the same for songs, videos and no track
-      const opt = ["avBtn", "rateBtns", "addBtn"].map(id => [$(id), $(id).hidden]);
+      const opt = ["avBtn", "rateBtns", "shareBtn", "addBtn"].map(id => [$(id), $(id).hidden]);
       opt.forEach(([b]) => { b.hidden = false; });
       ctrl.style.width = "max-content";
       const need = ctrl.offsetWidth;
@@ -405,9 +404,11 @@
   const VIZ_MODES = ["bars", "fine", "wave", "off"];
   const viz = { vals: [], peaks: [], pv: [], hold: [], t: 0, mode: "b", wave: null };
   // Full screen effects and which audio data each one requests from the bridge
-  const FS_MODES = ["bars", "fine", "scope", "mirror", "radial", "area", "ripple", "led", "blackhole", "slingshot", "flow", "warp"];
-  const DATA_OF = { bars: "bars", fine: "fine", wave: "wave", scope: "wave", mirror: "fine", radial: "fine", area: "fine", ripple: "bars", led: "bars", blackhole: "fine", slingshot: "fine", flow: "bars", warp: "bars", off: "bars" };
-  const MODE_NAME = { bars: "mBars", fine: "mFine", scope: "mScope", mirror: "mMirror", radial: "mRadial", area: "mArea", ripple: "mRipple", led: "mLed", blackhole: "mBlackhole", slingshot: "mSlingshot", flow: "mFlow", warp: "mWarp" };
+  const FS_MODES = ["bars", "fine", "scope", "mirror", "radial", "area", "ripple", "led", "stargaze", "flow", "warp"];
+  const DATA_OF = { bars: "bars", fine: "fine", wave: "wave", scope: "wave", mirror: "fine", radial: "fine", area: "fine", ripple: "bars", led: "bars", stargaze: "fine", flow: "bars", warp: "bars", off: "bars" };
+  const MODE_NAME = { bars: "mBars", fine: "mFine", scope: "mScope", mirror: "mMirror", radial: "mRadial", area: "mArea", ripple: "mRipple", led: "mLed", stargaze: "mStargaze", flow: "mFlow", warp: "mWarp" };
+  // Effects that move by themselves: drawn on every screen refresh (smooth), not only when audio data arrives
+  const SMOOTH_FX = { stargaze: 1 };
   const fsVizOn = () => S.fs && S.fsKind === "viz";
   const vizStyle = big => (big ? S.fsVizMode : S.vizMode);
   function syncVizData(force) {
@@ -418,8 +419,9 @@
     if (FS_MODES.indexOf(m) < 0) m = "bars";
     S.fsVizMode = m;
     store.set("fsVizMode", m);
-    viz.rings = []; viz.parts = null; viz.stars = null; viz.hist = null; viz.debris = null;
+    viz.rings = []; viz.parts = null; viz.stars = null; viz.hist = null; viz.scene = null;
     syncVizData();
+    kickFxLoop();
     $("fsModeName").textContent = t(MODE_NAME[m]);
     renderFxMenu();
     if (announce) fsToast(t(MODE_NAME[m]));
@@ -462,8 +464,20 @@
     const fsViz = S.fs && S.fsKind === "viz";
     const on = !!(st && st.playing && document.visibilityState === "visible" &&
       (fsViz || artVizOn()));
+    if (st && st.playing) S.playedAt = performance.now();
     if (on !== S.vizSent) { S.vizSent = on; post("cmd:viz|" + (on ? 1 : 0)); if (!on) clearViz(); }
+    kickFxLoop();
   }
+  let fxRaf = 0, fxLast = 0;
+  // The stargazing scene goes on without music (the cat falls asleep), but drawn less often
+  const fxLoopOn = () => fsVizOn() && !!SMOOTH_FX[S.fsVizMode] && (S.vizSent || (S.fsVizMode === "stargaze" && document.visibilityState === "visible"));
+  function fxLoop(now) {
+    fxRaf = 0;
+    if (!fxLoopOn()) return;
+    if (S.vizSent || !(now - fxLast < 45)) { fxLast = now; drawVizOn($("fsCanvas"), true); }
+    fxRaf = requestAnimationFrame(fxLoop);
+  }
+  function kickFxLoop() { if (!fxRaf && fxLoopOn()) fxRaf = requestAnimationFrame(fxLoop); }
   function clearCanvas(c) { const g = c.getContext("2d"); g.clearRect(0, 0, c.width, c.height); }
   function clearViz() {
     for (const c of [$("viz"), $("fsCanvas")]) c.getContext("2d").clearRect(0, 0, c.width, c.height);
@@ -506,8 +520,9 @@
     }
     if (artVizOn() && !(S.fs && S.fsKind === "viz")) drawVizOn($("viz"), false);
     else clearCanvas($("viz"));
-    if (S.fs && S.fsKind === "viz") drawVizOn($("fsCanvas"), true);
+    if (S.fs && S.fsKind === "viz") { if (SMOOTH_FX[S.fsVizMode]) kickFxLoop(); else drawVizOn($("fsCanvas"), true); }
   }
+  const SILENCE = new Array(48).fill(0);
   function drawVizOn(c, big) {
     const g = c.getContext("2d"), W = c.width, H = c.height;
     g.clearRect(0, 0, W, H);
@@ -539,7 +554,7 @@
       g.shadowBlur = 0;
       return;
     }
-    const vals = viz.vals, n = vals.length;
+    const vals = !viz.vals.length && style === "stargaze" ? SILENCE : viz.vals, n = vals.length;
     if (!n) return;
     const bass = vals.slice(0, Math.max(2, n / 6 | 0)).reduce((x, y) => x + y, 0) / Math.max(2, n / 6 | 0);
 
@@ -670,49 +685,7 @@
       g.shadowBlur = 0; g.globalAlpha = 1;
     },
 
-    // Black hole: an accretion disk that spins and glows with the music around a dark event horizon
-    blackhole(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
-      const n = vals.length, cx = W / 2, cy = H * 0.55, base = Math.min(W, H);
-      const Rh = base * 0.11 * (1 + bass * 0.08), Rmax = base * 0.46, tilt = 0.36;
-      if (!viz.parts) {
-        viz.parts = [];
-        for (let i = 0; i < 700; i++) viz.parts.push({ a: rnd(0, Math.PI * 2), r: rnd(Rh * 1.3, Rmax), s: rnd(0.6, 1.4), z: rnd(1, 2.6) * dpr, b: i % n });
-      }
-      const energy = vals.reduce((x, y) => x + y, 0) / n;
-      // halo
-      const halo = g.createRadialGradient(cx, cy, Rh * 0.8, cx, cy, Rh * 3.2);
-      halo.addColorStop(0, cc); halo.addColorStop(0.25, cb); halo.addColorStop(1, "transparent");
-      g.globalAlpha = 0.25 + energy * 0.5; g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, Rh * 3.2, 0, Math.PI * 2); g.fill();
-      g.globalCompositeOperation = "lighter";
-      const drawParts = front => {
-        for (const p of viz.parts) {
-          const sn = Math.sin(p.a);
-          if ((sn > 0) !== front) continue;
-          const v = vals[p.b % n], r = p.r * (1 + v * 0.08);
-          const x = cx + Math.cos(p.a) * r, y = cy + sn * r * tilt;
-          const heat = 1 - (p.r - Rh) / (Rmax - Rh);
-          g.globalAlpha = Math.min(1, 0.25 + heat * 0.6 + v * 0.5);
-          g.fillStyle = heat > 0.66 ? cc : heat > 0.33 ? cb : ca;
-          g.fillRect(x, y, p.z * (1 + v), p.z * (1 + v));
-        }
-      };
-      for (const p of viz.parts) {
-        p.a += dt * p.s * (0.6 + energy * 2.2) * Math.pow(Rmax / p.r, 1.2) * 0.35;
-        p.r -= dt * (6 + energy * 40) * dpr;
-        if (p.r < Rh * 1.05) { p.r = rnd(Rmax * 0.7, Rmax); p.a = rnd(0, Math.PI * 2); }
-      }
-      drawParts(false);
-      g.globalCompositeOperation = "source-over";
-      // event horizon: black disk with a ring of light (photon ring)
-      g.globalAlpha = 1; g.fillStyle = "#000";
-      g.beginPath(); g.arc(cx, cy, Rh, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = cc; g.lineWidth = (1.5 + bass * 3) * dpr; g.shadowColor = cc; g.shadowBlur = 18 * dpr;
-      g.beginPath(); g.arc(cx, cy, Rh * 1.04, 0, Math.PI * 2); g.stroke();
-      g.shadowBlur = 0;
-      g.globalCompositeOperation = "lighter";
-      drawParts(true);
-      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
-    },
+    stargaze(g, W, H, vals, bass, dt, now, dpr, cols) { stargaze(g, W, H, vals, bass, dt, now, dpr, cols); },
 
     // Oscilloscope: phosphor trace with persistence over a graticule
     scope(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc], wave) {
@@ -766,270 +739,6 @@
       g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     },
 
-    // Gravity assist: a black hole seen almost edge-on, whose gravity bends the light of the far side of its
-    // disk over and under the shadow, and a ship that is captured by it and fights its way out. The beat drives
-    // the disk, the light ring, the flash and ripples, and the ship's engine.
-    slingshot(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
-      const n = vals.length, cx = W / 2, cy = H * 0.47, base = Math.min(W, H);
-      const energy = vals.reduce((x, y) => x + y, 0) / n;
-      const treble = vals.slice(Math.floor(n * 0.66)).reduce((x, y) => x + y, 0) / Math.max(1, n - Math.floor(n * 0.66));
-      // Beat: the bass jumps clearly above its recent average (kick drum, bass hits)
-      viz.bAvg = viz.bAvg == null ? bass : viz.bAvg + (bass - viz.bAvg) * Math.min(1, dt * 3);
-      viz.kick = Math.max(0, (viz.kick || 0) - dt * 3.2);
-      viz.since = (viz.since || 0) + dt;
-      if (bass > 0.2 && bass > viz.bAvg * 1.3 + 0.04 && viz.since > 0.22) {
-        viz.kick = 1; viz.since = 0;
-        (viz.rings = viz.rings || []).push({ t: 0 });
-      }
-      const kick = viz.kick;
-      const Rs = base * 0.085 * (1 + kick * 0.04), r1 = Rs * 1.6, r2 = Rs * 4.4, tilt = 0.1;
-      if (!viz.parts) {
-        viz.parts = [];
-        for (let i = 0; i < 1100; i++) viz.parts.push({ a: rnd(0, Math.PI * 2), u: Math.pow(Math.random(), 1.4), s: rnd(0.8, 1.2), b: i % n });
-        viz.stars = [];
-        for (let i = 0; i < 260; i++) viz.stars.push({ x: Math.random(), y: Math.random(), z: rnd(0.4, 1.6), p: rnd(0, 6.3) });
-        viz.ship = null; viz.shipWait = 1.2;
-      }
-      // Ship: simulated in units of the shadow radius, on an orbit plane tilted toward us. It falls in and the
-      // black hole captures it on a tight orbit. From the next close pass it fights its way out: the first
-      // strap-on booster burns at the close passes until the orbit has grown, and is dropped; then the second
-      // one, and when it is dropped too the main engine keeps burning until the ship breaks free. Dropped
-      // boosters spiral into the black hole. About a minute per attempt; the engines follow the beat.
-      const apoOf = o => {
-        const rr = Math.hypot(o.x, o.z), E = (o.vx * o.vx + o.vz * o.vz) / 2 - o.GM / rr;
-        if (E >= 0) return Infinity;
-        const a = -o.GM / (2 * E), hm = o.x * o.vz - o.z * o.vx;
-        return a * (1 + Math.sqrt(Math.max(0, 1 - hm * hm / (o.GM * a))));
-      };
-      if (!viz.ship) {
-        viz.shipWait = (viz.shipWait == null ? 1 : viz.shipWait) - dt;
-        if (viz.shipWait <= 0) {
-          const side = Math.random() < 0.5 ? 1 : -1, a0 = rnd(0, Math.PI * 2), r0 = 11, rp = rnd(2.3, 2.6);
-          const ac = (6 + rp) / 2, GM = ac * ac * ac * Math.pow(Math.PI * 2 / 7, 2);   // captured orbit: about 7 s per turn
-          const vapo = Math.sqrt(2 * GM * rp / (r0 * (r0 + rp)));
-          viz.ship = { GM, x: Math.cos(a0) * r0, z: Math.sin(a0) * r0, vx: -Math.sin(a0) * side * vapo, vz: Math.cos(a0) * side * vapo,
-                       phase: 0, peri: 0, hold: 0, prevR: r0, prevDr: -1, t: 0, spin: rnd(0, 6.3), main: 0, boost: 0, boosters: 2, trail: [] };
-          viz.debris = [];
-        }
-      }
-      const sh = viz.ship;
-      if (sh) {
-        const GM = sh.GM, h = Math.min(0.05, dt) / 4, r0 = Math.hypot(sh.x, sh.z);
-        const burning = sh.phase === 2 && !sh.hold && (r0 < 4.5 || sh.boosters === 0);
-        const firing = burning && sh.boosters > 0;
-        for (let k = 0; k < 4; k++) {
-          const r = Math.hypot(sh.x, sh.z), sp = Math.hypot(sh.vx, sh.vz) || 1;
-          let ax = -GM * sh.x / (r * r * r), az = -GM * sh.z / (r * r * r);
-          if (burning) { const T = 0.2 * (0.75 + kick * 0.5); ax += T * sh.vx / sp; az += T * sh.vz / sp; }
-          sh.vx += ax * h; sh.vz += az * h; sh.x += sh.vx * h; sh.z += sh.vz * h;
-        }
-        sh.t += dt;
-        const r = Math.hypot(sh.x, sh.z), dr = r - sh.prevR, sp = Math.hypot(sh.vx, sh.vz);
-        if (sh.t > 0.5 && dr > 0 && sh.prevDr <= 0) {                        // closest point passed
-          sh.peri++;
-          if (sh.peri === 1) {                                              // captured: the orbit shrinks
-            const want = Math.sqrt(2 * GM * 6 / (r * (6 + r)));
-            sh.vx *= want / sp; sh.vz *= want / sp; sh.phase = 1; viz.kick = 1;
-          } else if (sh.peri === 2) sh.phase = 2;
-          else if (sh.hold === 1) sh.hold = 0;
-        }
-        if (dr < 0 && sh.prevDr >= 0 && sh.hold === 2) sh.hold = 1;         // farthest point passed
-        sh.prevR = r; sh.prevDr = dr; sh.r = r;
-        // A booster is dropped when the orbit it was raising is big enough
-        if (firing && apoOf(sh) >= (sh.boosters === 2 ? 7.6 : 9.6)) {
-          const i = 2 - sh.boosters, nx = -sh.vz / sp, nz = sh.vx / sp, sd = i === 0 ? 1 : -1;
-          viz.debris.push({ x: sh.x + nx * 0.15 * sd, z: sh.z + nz * 0.15 * sd, vx: sh.vx * 0.97 + nx * 0.25 * sd, vz: sh.vz * 0.97 + nz * 0.25 * sd,
-                            rot: 0, rs: rnd(1.5, 3) * sd, t: 0 });
-          sh.boosters--;
-          if (sh.boosters === 1) sh.hold = 2;                               // coast once around before the next booster
-          viz.kick = 1;                                                     // the drop shakes the ship and flares like a beat
-        }
-        if (burning && sh.boosters === 0 && sp * sp / 2 - GM / r > 0) sh.phase = 3;
-        // Engine power: idle while falling, fighting in bursts on the beat while captured, full while burning
-        const wantMain = sh.phase === 0 ? 0.05 : sh.phase === 1 || !burning ? 0.2 + kick * 0.7 : 0.75 + kick * 0.25;
-        const wantBoost = firing ? 0.85 + kick * 0.35 : 0;
-        sh.main += (wantMain - sh.main) * Math.min(1, dt * 8);
-        sh.boost += (wantBoost - sh.boost) * Math.min(1, dt * 10);
-        sh.spin += dt * 1.6;                                               // the wheel turns all the time (artificial gravity)
-        sh.trail.push([sh.x, sh.z, Math.min(1, sh.main * 0.6 + sh.boost)]);
-        if (sh.trail.length > 320) sh.trail.shift();
-        if ((sh.phase === 3 && r > 12) || sh.t > 120) { viz.ship = null; viz.shipWait = rnd(2, 4); }
-      }
-      // Dropped boosters: no engine and a little drag, so they spiral in and are swallowed
-      viz.debris = (viz.debris || []).filter(d => {
-        const GM = sh ? sh.GM : 50, h = Math.min(0.05, dt) / 4;
-        for (let k = 0; k < 4; k++) {
-          const r = Math.hypot(d.x, d.z);
-          d.vx += (-GM * d.x / (r * r * r) - d.vx * 0.25) * h; d.vz += (-GM * d.z / (r * r * r) - d.vz * 0.25) * h;
-          d.x += d.vx * h; d.z += d.vz * h;
-        }
-        d.t += dt; d.rot += dt * d.rs; d.r = Math.hypot(d.x, d.z);
-        if (d.r < 1.05) { (viz.rings = viz.rings || []).push({ t: 0.7 }); return false; }
-        return d.t < 40;
-      });
-      const proj = (x, z) => [cx + x * Rs, cy + z * Rs * 0.34];
-      // back = true draws what is behind the black hole (before its shadow), false what is in front
-      const drawShip = back => {
-        const s2 = viz.ship;
-        const L = base * 0.05;
-        // Dropped boosters, tumbling
-        for (const d of viz.debris || []) {
-          if ((d.z < 0) !== back) continue;
-          const [x, y] = proj(d.x, d.z), sc = Math.max(0.4, Math.min(1, (d.r - 1) / 1.5));
-          g.save(); g.translate(x, y); g.rotate(d.rot); g.scale(sc, sc);
-          g.globalAlpha = Math.min(1, 0.4 + sc * 0.6);
-          g.fillStyle = "#c9ced9"; g.strokeStyle = "#6b7385"; g.lineWidth = 1 * dpr;
-          g.fillRect(-L * 0.3, -L * 0.06, L * 0.6, L * 0.12); g.strokeRect(-L * 0.3, -L * 0.06, L * 0.6, L * 0.12);
-          g.restore();
-        }
-        g.globalAlpha = 1;
-        if (!s2) return;
-        const fade = Math.min(1, s2.t / 0.8) * (s2.phase === 3 ? Math.max(0, Math.min(1, (12 - s2.r) / 2)) : 1);
-        g.globalCompositeOperation = "lighter"; g.lineCap = "round";
-        const tr = s2.trail;
-        for (let i = 1; i < tr.length; i++) {
-          const zz = (tr[i][1] + tr[i - 1][1]) / 2;
-          if ((zz < 0) !== back) continue;
-          const [ax2, ay2] = proj(tr[i - 1][0], tr[i - 1][1]), [bx2, by2] = proj(tr[i][0], tr[i][1]), f = i / tr.length, th = tr[i][2];
-          g.globalAlpha = fade * f * Math.min(1, 0.1 + th * 0.55);
-          g.strokeStyle = th > 0.5 ? cc : cb;
-          g.lineWidth = (0.8 + f * 1.5 + th * 2.5) * dpr;
-          g.beginPath(); g.moveTo(ax2, ay2); g.lineTo(bx2, by2); g.stroke();
-        }
-        g.globalCompositeOperation = "source-over";
-        if ((s2.z < 0) !== back) return;
-        // Original design: a central spine with the main engine at the back, a wheel that spins around the
-        // spine for artificial gravity (a smooth ring with three spokes) and two strap-on boosters
-        const [x, y] = proj(s2.x, s2.z), [x2, y2] = proj(s2.x + s2.vx * 0.01, s2.z + s2.vz * 0.01);
-        const sc = Math.max(0.75, Math.min(1.25, 1 + s2.z * 0.03)), Ls = L * sc;
-        const heat = Math.max(0, Math.min(1, (3.6 - s2.r) / 1.4));
-        const strain = (s2.phase === 2 ? 0.7 : s2.phase === 1 ? 0.4 * heat : 0) + kick * 0.35;
-        const hull = "#d9dee8", dark = "#6b7385";
-        g.save();
-        g.translate(x + (Math.random() - 0.5) * Ls * 0.07 * strain, y + (Math.random() - 0.5) * Ls * 0.07 * strain);
-        g.rotate(Math.atan2(y2 - y, x2 - x));
-        const plume = (px, py, power, w) => {
-          if (power < 0.03) return;
-          const pl = Ls * (0.3 + power * 2.6) * (power > 0.3 ? 0.9 + Math.random() * 0.2 : 1), pw = Ls * w * (0.6 + power);
-          g.save(); g.translate(px, py); g.scale(pl / pw, 1);
-          const pg = g.createRadialGradient(0, 0, 0, 0, 0, pw);
-          pg.addColorStop(0, "#fff"); pg.addColorStop(0.35, cc); pg.addColorStop(1, "transparent");
-          g.fillStyle = pg; g.beginPath(); g.arc(-pw * 0.6, 0, pw, 0, Math.PI * 2); g.fill();
-          g.restore();
-        };
-        g.globalCompositeOperation = "lighter"; g.globalAlpha = fade;
-        plume(-Ls * 0.95, 0, s2.main, 0.12);
-        const active = 2 - s2.boosters;                        // index of the booster that is burning
-        for (let i = 0; i < 2; i++) if (i >= 2 - s2.boosters) plume(-Ls * 0.78, (i === 0 ? -1 : 1) * Ls * 0.2, i === active ? s2.boost : 0, 0.08);
-        g.globalCompositeOperation = "source-over"; g.globalAlpha = fade;
-        g.lineWidth = 1 * dpr; g.strokeStyle = dark;
-        // spine and engine bell
-        g.fillStyle = dark;
-        g.beginPath(); g.moveTo(-Ls * 0.98, -Ls * 0.12); g.lineTo(-Ls * 0.8, -Ls * 0.06); g.lineTo(-Ls * 0.8, Ls * 0.06); g.lineTo(-Ls * 0.98, Ls * 0.12); g.closePath(); g.fill();
-        g.fillStyle = hull;
-        g.fillRect(-Ls * 0.82, -Ls * 0.035, Ls * 1.25, Ls * 0.07);
-        g.beginPath(); g.ellipse(Ls * 0.47, 0, Ls * 0.1, Ls * 0.07, 0, 0, Math.PI * 2); g.fill(); g.stroke();
-        // boosters still attached
-        for (let i = 0; i < 2; i++) {
-          if (i < 2 - s2.boosters) continue;
-          const by = (i === 0 ? -1 : 1) * Ls * 0.2;
-          g.fillStyle = hull; g.fillRect(-Ls * 0.78, by - Ls * 0.055, Ls * 0.62, Ls * 0.11); g.strokeRect(-Ls * 0.78, by - Ls * 0.055, Ls * 0.62, Ls * 0.11);
-          g.fillStyle = cb; g.fillRect(-Ls * 0.2, by - Ls * 0.055, Ls * 0.04, Ls * 0.11);
-        }
-        // the wheel, seen from the side: a smooth ring around the spine with three turning spokes
-        const wx = Ls * 0.1, rx = Ls * 0.2, ry = Ls * 0.72;
-        const ringPt = a => [wx + Math.cos(a) * rx, Math.sin(a) * ry];
-        g.strokeStyle = hull; g.lineWidth = Ls * 0.07;
-        g.beginPath(); g.ellipse(wx, 0, rx, ry, 0, 0, Math.PI * 2); g.stroke();
-        g.strokeStyle = dark; g.lineWidth = 1 * dpr;
-        g.beginPath(); g.ellipse(wx, 0, rx + Ls * 0.035, ry + Ls * 0.035, 0, 0, Math.PI * 2); g.stroke();
-        g.strokeStyle = hull; g.lineWidth = Ls * 0.025;
-        for (let k = 0; k < 3; k++) { const [px, py] = ringPt(s2.spin + k * Math.PI * 2 / 3); g.beginPath(); g.moveTo(wx, 0); g.lineTo(px, py); g.stroke(); }
-        // window lights on the ring: they show the spin (brighter on the side facing us)
-        for (let k = 0; k < 8; k++) {
-          const a = s2.spin + k * Math.PI / 4, [px, py] = ringPt(a), front = Math.cos(a) > 0;
-          g.globalAlpha = fade * (front ? 0.95 : 0.35); g.fillStyle = front ? cc : ca;
-          g.fillRect(px - Ls * 0.025, py - Ls * 0.025, Ls * 0.05, Ls * 0.05);
-        }
-        g.globalAlpha = fade; g.fillStyle = hull;
-        g.beginPath(); g.arc(wx, 0, Ls * 0.06, 0, Math.PI * 2); g.fill(); g.stroke();
-        // hull glowing from the heat close to the black hole
-        if (heat > 0) {
-          g.globalCompositeOperation = "lighter"; g.globalAlpha = fade * heat * (0.45 + kick * 0.55);
-          g.strokeStyle = cc; g.lineWidth = 2 * dpr; g.shadowColor = cc; g.shadowBlur = 12 * dpr;
-          g.beginPath(); g.ellipse(wx, 0, rx + Ls * 0.06, ry + Ls * 0.06, 0, 0, Math.PI * 2); g.stroke();
-          g.shadowBlur = 0;
-        }
-        g.restore();
-        g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
-      };
-      // Background stars, dimmer close to the black hole
-      g.fillStyle = "#fff";
-      for (const s of viz.stars) {
-        const x = s.x * W, y = s.y * H, d = Math.hypot(x - cx, y - cy) / Rs;
-        if (d < 1.2) continue;
-        g.globalAlpha = Math.min(1, (d - 1.2) / 3) * Math.min(1, 0.3 + 0.2 * Math.sin(now / 900 + s.p) + treble * 0.9 * (0.5 + 0.5 * Math.sin(now / 120 + s.p * 7)));
-        g.fillRect(x, y, s.z * dpr, s.z * dpr);
-      }
-      // Soft glow of the disk
-      const glow = g.createRadialGradient(cx, cy, Rs, cx, cy, r2 * 1.3);
-      glow.addColorStop(0, cc); glow.addColorStop(0.35, cb); glow.addColorStop(1, "transparent");
-      g.globalAlpha = Math.min(1, 0.1 + energy * 0.3 + kick * 0.35);
-      g.fillStyle = glow; g.fillRect(cx - r2 * 1.3, cy - r2 * 1.3, r2 * 2.6, r2 * 2.6);
-      // Disk particles: inner ones orbit faster; the side moving toward us is brighter
-      const spin = 0.45 + energy * 1.4 + kick * 1.8;
-      const disk = [], lensUp = [], lensDown = [];
-      for (const p of viz.parts) {
-        const r = r1 + (r2 - r1) * p.u;
-        p.a += dt * spin * p.s * Math.pow(r1 / r, 1.5) * 1.4;
-        const v = vals[p.b], c = Math.cos(p.a), sn = Math.sin(p.a);
-        const heat = 1 - p.u;
-        const beam = 1 + 0.7 * -c;                       // approaching side (left) brighter
-        const al = Math.min(1, (0.15 + heat * 0.5 + v * 0.65 + kick * 0.35) * beam);
-        const col = heat > 0.66 ? cc : heat > 0.3 ? cb : ca;
-        const z = (1.2 + heat * 1.6 + v * 1.6 + kick * 1) * dpr;
-        disk.push([cx + c * r, cy + sn * r * tilt, al, col, z, sn > 0]);
-        // Bent light: the far half also shows as an arc over the shadow, the near half as a thin arc under it
-        const rl = Rs * (1.1 + p.u * 0.7);
-        if (sn < 0) lensUp.push([cx + c * rl, cy - Math.abs(sn) * rl * 0.98, Math.min(1, al * (1.1 + kick * 0.6)), col, z * (0.85 + kick * 0.3)]);
-        else if (p.u < 0.5) lensDown.push([cx + c * rl * 0.9, cy + Math.abs(sn) * rl * 0.85, al * 0.35, col, z * 0.6]);
-      }
-      const dots = list => { for (const d of list) { g.globalAlpha = d[2]; g.fillStyle = d[3]; g.fillRect(d[0] - d[4] / 2, d[1] - d[4] / 2, d[4], d[4]); } };
-      g.globalCompositeOperation = "lighter";
-      dots(disk.filter(d => !d[5]));                      // far half of the flat disk
-      dots(lensUp); dots(lensDown);
-      g.globalCompositeOperation = "source-over";
-      // Each beat sends a ripple out from the black hole, squashed like the disk plane
-      viz.rings = (viz.rings || []).filter(rg => (rg.t += dt) < 1.4);
-      for (const rg of viz.rings) {
-        const f = rg.t / 1.4, rr = Rs * 1.3 + f * base * 0.5;
-        g.globalAlpha = (1 - f) * 0.45; g.strokeStyle = f < 0.3 ? cc : cb; g.lineWidth = (1 + (1 - f) * 3) * dpr;
-        g.beginPath(); g.ellipse(cx, cy, rr, rr * 0.42, 0, 0, Math.PI * 2); g.stroke();
-      }
-      // Flash behind the black hole on every beat
-      if (kick > 0.02) {
-        const fb = g.createRadialGradient(cx, cy, Rs, cx, cy, Rs * 3.2);
-        fb.addColorStop(0, cc); fb.addColorStop(0.4, cb); fb.addColorStop(1, "transparent");
-        g.globalCompositeOperation = "lighter"; g.globalAlpha = kick * 0.6; g.fillStyle = fb;
-        g.beginPath(); g.arc(cx, cy, Rs * 3.2, 0, Math.PI * 2); g.fill();
-        g.globalCompositeOperation = "source-over";
-      }
-      drawShip(true);
-      // Shadow and light ring
-      g.globalAlpha = 1; g.fillStyle = "#000";
-      g.beginPath(); g.arc(cx, cy, Rs, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = cc; g.lineWidth = (1.2 + bass * 1.5 + kick * 3) * dpr; g.shadowColor = cc; g.shadowBlur = (8 + kick * 26) * dpr;
-      g.globalAlpha = Math.min(1, 0.65 + kick * 0.35);
-      g.beginPath(); g.arc(cx, cy, Rs * 1.06, 0, Math.PI * 2); g.stroke();
-      g.shadowBlur = 0;
-      g.globalCompositeOperation = "lighter";
-      dots(disk.filter(d => d[5]));                       // near half, in front of the shadow
-      g.globalCompositeOperation = "source-over";
-      drawShip(false);
-
-      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
-    },
-
     // Interstellar: light-speed travel; the music speeds up the stars
     warp(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
       const cx = W / 2, cy = H * 0.5, n = vals.length;
@@ -1057,15 +766,647 @@
     }
   };
 
+  // ---- Music measures for the stargazing cat
+  // bass / treble / energy from the spectrum, and "kick": 1 on a beat (the bass jumps clearly above its
+  // recent average: kick drum, bass hits), falling to 0 in about a third of a second
+  function beat(vals, bass, dt) {
+    const n = vals.length;
+    const energy = vals.reduce((x, y) => x + y, 0) / n;
+    const t0 = Math.floor(n * 0.66), treble = vals.slice(t0).reduce((x, y) => x + y, 0) / Math.max(1, n - t0);
+    viz.bAvg = viz.bAvg == null ? bass : viz.bAvg + (bass - viz.bAvg) * Math.min(1, dt * 3);
+    viz.kick = Math.max(0, (viz.kick || 0) - dt * 3.2);
+    viz.since = (viz.since || 0) + dt;
+    let hit = 0;
+    if (bass > 0.2 && bass > viz.bAvg * 1.3 + 0.04 && viz.since > 0.22) {
+      hit = Math.min(1, 0.35 + (bass - viz.bAvg) * 4);   // strength of this beat
+      viz.kick = 1; viz.since = 0;
+    }
+    return { energy, treble, hit, kick: viz.kick };
+  }
+
+  // The black hole in the sky of the stargazing cat, small and far away (bh-gl.js): drawn apart, 30 times per second at
+  // most, and copied to c. Until it is ready (or without WebGL 2) the scene shows a picture of it.
+  let bhFar;           // undefined: not tried yet; null: not available
+  function farHole(S, px, m, dt) {
+    if (bhFar === undefined) {
+      const cv = document.createElement("canvas"), c = document.createElement("canvas");
+      let gl = null;
+      try { gl = window.MichiBlackHole ? window.MichiBlackHole.create(cv) : null; } catch (e) { gl = null; }
+      bhFar = gl && { gl, cv, c, on: false, t: 0, phase: 40, flow: 0 };
+    }
+    const F = bhFar;
+    if (!F) return null;
+    if (F.gl.lost()) { bhFar = null; return null; }
+    const h = Math.max(120, Math.round(px)), w = Math.round(h * 16 / 9);
+    if (F.cv.width !== w || F.cv.height !== h) { F.cv.width = F.c.width = w; F.cv.height = F.c.height = h; F.on = false; }
+    F.phase += dt * (1.1 + m.energy * 2.4 + m.kick * 1.5); F.flow += dt * (0.6 + m.energy * 1.5); F.t += dt;
+    if (F.t > 0.03) {
+      F.t = 0;
+      const ok = F.gl.draw({ phase: F.phase, flow: F.flow, kick: m.kick * 0.6, energy: m.energy * 0.7, time: F.phase * 0.6 });
+      if (ok === false) { bhFar = null; return null; }
+      if (ok && F.gl.ready()) { F.c.getContext("2d").drawImage(F.cv, 0, 0); F.on = true; }
+    }
+    return F.on ? F.c : null;
+  }
+  // ---- Stargazing cat: Michiamp's cat sits on a hill with its headphones on and looks at the sky while it
+  // listens. A giant ringed planet rises close behind the mountains (its rings turn very, very slowly), a small
+  // blue planet and a small black hole hang far away (the black hole flashes with strong bass), the moon goes from
+  // new to full and back to new over each song, faint shooting stars cross the far sky on the beat and now and
+  // then a comet drifts slowly by. Fireflies float over the grass. The cat has a life of its own (see CAT_CELLS).
+  const MOON_CYCLE = 15 * 60 * 1000;   // moon cycle when no song is playing
+  function stargazeSetup(W, H) {
+    const u = H / 810, rand = (a, b) => a + Math.random() * (b - a);
+    const S = { W, H, u, meteors: [], en: 0, bhFlash: 0, comet: null, cometT: rnd(10, 60), song: null, fall: 0, ringA: rnd(0, 6.3), moonP: -1 };
+    S.horizon = H * 0.74;
+    S.catX = W * 0.25; S.catY = H * 0.8;
+    S.hillY = x => Math.min(S.catY + 46 * u * Math.pow((x - S.catX) / (W * 0.3), 2), H * 0.93);
+    const canvas = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; return c; };
+
+    // Sky (drawn once): gradient, milky way, faint stars
+    const sky = canvas();
+    let g = sky.getContext("2d");
+    const gr = g.createLinearGradient(0, 0, 0, H);
+    gr.addColorStop(0, "#03030c"); gr.addColorStop(0.45, "#0b0a24"); gr.addColorStop(0.72, "#251440"); gr.addColorStop(1, "#08050f");
+    g.fillStyle = gr; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 2600; i++) {                               // milky way: a band of fine dust across the sky
+      const t = Math.random(), x = t * W, yc = H * (0.62 - 0.5 * t), y = yc + (Math.random() + Math.random() - 1) * H * 0.09;
+      g.globalAlpha = rand(0.05, 0.3); g.fillStyle = Math.random() < 0.2 ? "#c9b8ff" : "#ffffff";
+      g.fillRect(x, y, rand(0.6, 1.6) * u, rand(0.6, 1.6) * u);
+    }
+    const mw = g.createLinearGradient(0, H * 0.62, W, H * 0.12);
+    mw.addColorStop(0, "rgba(120,90,200,0)"); mw.addColorStop(0.5, "rgba(150,120,230,0.07)"); mw.addColorStop(1, "rgba(120,90,200,0)");
+    g.globalAlpha = 1; g.fillStyle = mw; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 900; i++) { g.globalAlpha = rand(0.15, 0.6); g.fillStyle = "#fff"; const z = rand(0.6, 1.4) * u; g.fillRect(rand(0, W), rand(0, S.horizon), z, z); }
+    g.globalAlpha = 1;
+    S.sky = sky;
+
+    // The giant planet, close: rising behind the mountains on the left, only its top visible. Its bands follow its
+    // rings. Body and the even bands of the rings are drawn once; the clumps in the rings move every frame.
+    const GP = S.gp = { r: 540 * u, x: W * 0.03, y: H * 1.06, tilt: -0.44, flat: 0.17 };
+    const body = document.createElement("canvas"); body.width = body.height = Math.ceil(GP.r * 2 + 8);
+    {
+      const p = body.getContext("2d"), m = body.width / 2, r = GP.r;
+      p.save(); p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.clip();
+      p.translate(m, m); p.rotate(GP.tilt);
+      p.fillStyle = "#c9a97c"; p.fillRect(-r * 1.5, -r * 1.5, r * 3, r * 3);
+      const cols = ["#e6cfa3", "#c79a68", "#a8784f", "#d9b98a", "#8f6446", "#e9d6b2", "#b88b5e", "#f0e2c4"];
+      for (let yy = -r * 1.15; yy < r * 1.15;) {
+        const h = rand(6, 38) * u, amp = rand(1, 6) * u, fr = rand(2, 7), ph = rand(0, 6.3);
+        p.globalAlpha = rand(0.35, 0.85); p.fillStyle = cols[Math.random() * cols.length | 0]; p.beginPath();
+        for (let x = -r * 1.3; x <= r * 1.3; x += 12 * u) p.lineTo(x, yy + Math.sin(x / r * fr + ph) * amp);              // wavy edges: currents
+        for (let x = r * 1.3; x >= -r * 1.3; x -= 12 * u) p.lineTo(x, yy + h + Math.sin(x / r * fr * 1.3 + ph + 2) * amp);
+        p.closePath(); p.fill();
+        yy += h * rand(0.6, 1);
+      }
+      p.globalAlpha = 0.55; p.fillStyle = "#b5704a"; p.beginPath(); p.ellipse(r * 0.28, -r * 0.42, 50 * u, 21 * u, 0, 0, Math.PI * 2); p.fill();   // a storm
+      p.globalAlpha = 0.5; p.fillStyle = "#ecd0a6"; p.beginPath(); p.ellipse(r * 0.28, -r * 0.42, 32 * u, 11 * u, 0, 0, Math.PI * 2); p.fill();
+      p.restore();
+      // It is night: the planet is dim, lit only from the upper right (a bright crescent), with a thin haze on the rim
+      p.fillStyle = "rgba(24,14,48,0.45)"; p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.fill();
+      const sh = p.createRadialGradient(m + r * 0.7, m - r * 0.7, r * 0.05, m + r * 0.35, m - r * 0.35, r * 1.4);
+      sh.addColorStop(0, "rgba(255,246,225,0.22)"); sh.addColorStop(0.3, "rgba(0,0,0,0)"); sh.addColorStop(0.62, "rgba(10,6,25,0.6)"); sh.addColorStop(1, "rgba(5,3,14,0.95)");
+      p.globalAlpha = 1; p.fillStyle = sh; p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.fill();
+      const rim = p.createRadialGradient(m, m, r * 0.95, m, m, r);
+      rim.addColorStop(0, "rgba(255,228,185,0)"); rim.addColorStop(1, "rgba(255,228,185,0.3)");
+      p.fillStyle = rim; p.fill();
+    }
+    // Rings: even bands (with a dark gap) drawn once, behind and in front of the planet
+    const ringCols = ["#efe3c8", "#cdb893", "#ad9774", "#f5ecda", "#bfa982"];
+    GP.bands = [];
+    for (let rr = 1.4; rr < 2.15; rr += rand(0.006, 0.02)) {
+      if (rr > 1.76 && rr < 1.82) continue;                      // the big gap
+      GP.bands.push({ r: rr, w: rand(3, 10) * u, a: rand(0.05, 0.2) * (rr > 2.02 ? (2.15 - rr) / 0.13 : 1), c: ringCols[Math.random() * ringCols.length | 0] });
+    }
+    GP.clumps = [];
+    for (let i = 0; i < 70; i++) GP.clumps.push({ r: rand(1.42, 2.1), w: rand(5, 16) * u, a0: rand(0, 6.3), len: rand(0.04, 0.2), a: rand(0.04, 0.12), dark: Math.random() < 0.4 });
+    const gps = canvas();
+    g = gps.getContext("2d");
+    const ringHalf = (front, clumpsAt) => {
+      g.save(); g.translate(GP.x, GP.y); g.rotate(GP.tilt); g.scale(1, GP.flat);
+      g.beginPath(); g.rect(-W * 4, front ? 0 : -W * 4, W * 8, W * 4); g.clip();
+      if (clumpsAt == null) for (const b of GP.bands) { g.globalAlpha = b.a; g.strokeStyle = b.c; g.lineWidth = b.w; g.beginPath(); g.arc(0, 0, GP.r * b.r, 0, Math.PI * 2); g.stroke(); }
+      else for (const c of GP.clumps) {
+        const a = c.a0 + clumpsAt * Math.pow(1.4 / c.r, 1.5);        // inner ring particles go round faster
+        g.globalAlpha = c.a; g.strokeStyle = c.dark ? "#1a1222" : "#fff6e2"; g.lineWidth = c.w;
+        g.beginPath(); g.arc(0, 0, GP.r * c.r, a, a + c.len); g.stroke();
+      }
+      g.restore(); g.globalAlpha = 1;
+    };
+    ringHalf(false);
+    g.drawImage(body, GP.x - body.width / 2, GP.y - body.height / 2);
+    ringHalf(true);
+    S.gpStatic = gps;
+    S.ringHalf = (gg, front, at) => { const keep = g; g = gg; ringHalf(front, at); g = keep; };
+
+    // Land in three layers, from far to near: two mountain ridges and the hill. The ground of each is drawn once; its
+    // pines (and the grass of the hill) are drawn every frame, because the wind moves them.
+    const ridgeY = (x, base, amp, seed) => base - amp * (0.5 + 0.3 * Math.sin(x / (170 * u) + seed) + 0.2 * Math.sin(x / (61 * u) + seed * 2));
+    S.windDir = Math.random() < 0.5 ? 1 : -1;                      // the wind always blows the same way
+    const layer = (col, yOf, trees, grass) => {
+      const c = document.createElement("canvas"), y0 = Math.floor(S.horizon - 80 * u);
+      c.width = W; c.height = Math.max(1, Math.ceil(H - y0));
+      const p = c.getContext("2d");
+      p.translate(0, -y0); p.fillStyle = col; p.beginPath(); p.moveTo(0, H);
+      for (let x = 0; x <= W + 8 * u; x += 8 * u) p.lineTo(x, yOf(x));
+      p.lineTo(W, H); p.closePath(); p.fill();
+      return { img: c, y0, col, trees: trees.map(([x, y, h]) => ({ x, y, h, p: rand(0, 6.3) })), grass: grass || [] };
+    };
+    const farPines = (n, base, amp, seed, k) => Array.from({ length: n }, () => { const x = rand(W * 0.3, W); return [x, ridgeY(x, base, amp, seed) + 3 * u, rand(10, 26) * u * k]; });
+    const grass = Array.from({ length: 160 }, () => { const x = rand(0, W * 0.75); return { x, y: S.hillY(x) + 2 * u, h: rand(6, 16) * u, a: rand(-4, 4) * u, b: rand(-6, 6) * u }; });
+    const r1 = S.horizon, r2 = S.horizon + 25 * u;
+    S.layers = [
+      layer("#1a1030", x => ridgeY(x, r1, 70 * u, 1), farPines(40, r1, 70 * u, 1, 0.8)),
+      layer("#120b22", x => ridgeY(x, r2, 45 * u, 4), farPines(30, r2, 45 * u, 4, 1.3)),
+      layer("#07050d", S.hillY, [], grass)
+    ];
+    // Near pines, drawn bough by bough: a giant one next to the cat (its top is out of sight) and a few more
+    S.boughs = boughSprites(u);
+    S.pines = [[0.535, 150], [0.47, 280], [0.505, 205], [0.93, 170], [0.9, 240], [0.07, 740]].map(([fx, fh]) => nearPine(W * fx, S.hillY(W * fx) + 8 * u, fh * u, u));
+    S.leaves = []; S.leafT = rnd(5, 20);
+    // Satellites cross now and then; a train of new ones (a row of dots, like Starlink's), very rarely
+    S.sats = []; S.satT = rnd(20, 90); S.trainT = rnd(180, 720);
+
+    // Twinkling stars (drawn every frame)
+    S.stars = [];
+    for (let i = 0; i < 170; i++) S.stars.push({ x: rand(0, W), y: rand(0, S.horizon * 0.95), z: rand(1, 2.4) * u, p: rand(0, 6.3), s: rand(0.5, 2.5), c: Math.random() < 0.25 ? "#bcd2ff" : Math.random() < 0.2 ? "#ffd9b0" : "#ffffff" });
+    // The small blue planet (no rings)
+    {
+      const r = 20 * u, c = document.createElement("canvas"); c.width = c.height = Math.ceil(r * 2 + 4);
+      const p = c.getContext("2d"), m = c.width / 2;
+      p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.clip();
+      const pg = p.createLinearGradient(m - r, m - r, m + r, m + r); pg.addColorStop(0, "#a6dcff"); pg.addColorStop(1, "#2b4f8f");
+      p.fillStyle = pg; p.fillRect(0, 0, c.width, c.height);
+      for (let i = 0; i < 6; i++) { p.globalAlpha = rand(0.08, 0.2); p.fillStyle = "#fff"; p.fillRect(0, m - r + Math.random() * 2 * r, c.width, rand(1, 3) * u); }
+      const sh = p.createRadialGradient(m + r * 0.4, m - r * 0.4, r * 0.1, m, m, r * 1.05);
+      sh.addColorStop(0, "rgba(255,255,255,0.15)"); sh.addColorStop(0.6, "rgba(0,0,0,0)"); sh.addColorStop(1, "rgba(0,0,0,0.75)");
+      p.globalAlpha = 1; p.fillStyle = sh; p.fillRect(0, 0, c.width, c.height);
+      S.blue = { x: W * 0.5, y: H * 0.3, r, img: c };
+    }
+    // Moon texture (craters), lit by the phase every frame
+    const mr = 54 * u, mc = document.createElement("canvas"); mc.width = mc.height = Math.ceil(mr * 2 + 4);
+    const mg = mc.getContext("2d"), mm = mc.width / 2;
+    mg.beginPath(); mg.arc(mm, mm, mr, 0, Math.PI * 2); mg.clip();
+    const mgr = mg.createRadialGradient(mm - mr * 0.3, mm - mr * 0.3, mr * 0.2, mm, mm, mr);
+    mgr.addColorStop(0, "#fbf7ea"); mgr.addColorStop(1, "#cfc8b4"); mg.fillStyle = mgr; mg.fillRect(0, 0, mc.width, mc.height);
+    for (let i = 0; i < 26; i++) { const cr = rand(2, 11) * u; mg.globalAlpha = rand(0.08, 0.22); mg.fillStyle = "#7d7666"; mg.beginPath(); mg.arc(mm + rand(-mr, mr), mm + rand(-mr, mr), cr, 0, Math.PI * 2); mg.fill(); }
+    S.moon = { x: W * 0.86, y: H * 0.24, r: mr, img: mc };
+    // The small black hole far away
+    S.bh = { x: W * 0.64, y: H * 0.14, w: 132 * u };
+    S.bhImg = new Image(); S.bhImg.src = "img/blackhole-small.webp";
+    // Fireflies: tiny dots that wander slowly over the grass and blink
+    S.flies = [];
+    for (let i = 0; i < 24; i++) {
+      const x = rand(0, W);
+      S.flies.push({ x, y: rand(Math.max(S.horizon + 30 * u, S.hillY(x) - 70 * u), H * 0.97), ax: rand(20, 60) * u, ay: rand(8, 26) * u,
+                     fx: rand(0.05, 0.16), fy: rand(0.1, 0.3), p: rand(0, 6.3), bf: rand(0.5, 1.3), bp: rand(0, 6.3), z: rand(1.1, 2) * u });
+    }
+    return S;
+  }
+  // The wind at a place: a soft breeze with gusts that travel across the land, so the trees bend one after another
+  function windAt(S, x, T) {
+    const s = x / (S.W * 0.55) * S.windDir - T * 0.16;             // the gusts move with the wind
+    const gust = Math.max(0, Math.sin(s * 6.28) * 0.6 + Math.sin(s * 2.7 + 1.3) * 0.5);
+    return 0.25 + 0.75 * gust * gust;
+  }
+  // Boughs of the near pines, drawn once: a stem that sags, twigs on both sides and needles on every twig. Dark, with
+  // the moonlight (from the right) on the upper needles. Two sets: 0 in the shade, 1 in the light
+  function boughSprites(u) {
+    const L = 150 * u, w = Math.ceil(L * 1.08), h = Math.ceil(L * 0.62), y0 = h * 0.36;
+    return [0, 1].map(lit => Array.from({ length: 4 }, () => {
+      // thousands of tiny strokes: drawn without the graphics card (faster for this), then copied once
+      const work = document.createElement("canvas"), c = document.createElement("canvas"); work.width = c.width = w; work.height = c.height = h;
+      const g = work.getContext("2d", { willReadFrequently: true }); g.lineCap = "round";
+      const stem = k => [k * L, y0 + L * (0.10 * k * k - 0.03 * Math.sin(k * 3.1))];
+      const needles = (x0, yy0, x1, y1, len, side) => {
+        const n = Math.max(6, Math.round(Math.hypot(x1 - x0, y1 - yy0) / (1.5 * u))), dir = Math.atan2(y1 - yy0, x1 - x0);
+        for (let i = 0; i <= n; i++) for (const s of [-1, 1]) {
+          const k = i / n, x = x0 + (x1 - x0) * k, y = yy0 + (y1 - yy0) * k, a = dir + s * rnd(0.45, 0.95), q = len * rnd(0.7, 1.15) * (1 - 0.35 * k);
+          const up = -Math.sin(a), glow = lit * Math.max(0, up) * (0.35 + 0.65 * k) * (side < 0 ? 1 : 0.45);
+          g.strokeStyle = glow > 0.12 && Math.random() < 0.75 ? `rgb(${14 + 40 * glow | 0},${20 + 56 * glow | 0},${28 + 62 * glow | 0})` : Math.random() < 0.5 ? "#080a11" : "#0c1118";
+          g.lineWidth = rnd(0.7, 1.15) * u; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); g.stroke();
+        }
+      };
+      const twigs = 15;
+      for (let i = twigs - 1; i >= 0; i--) for (const s of [1, -1]) {
+        const k = 0.06 + 0.9 * (i + rnd(-0.3, 0.3)) / twigs, [x, y] = stem(k), a = s * rnd(0.55, 0.85) + (s > 0 ? 0.12 : 0.1), q = L * (s > 0 ? 0.30 : 0.17) * (1 - 0.72 * k) * rnd(0.8, 1.15);
+        const x1 = x + Math.cos(a) * q, y1 = y + Math.sin(a) * q;
+        g.strokeStyle = "#07080d"; g.lineWidth = 1.5 * u; g.beginPath(); g.moveTo(x, y); g.lineTo(x1, y1); g.stroke();
+        needles(x, y, x1, y1, L * 0.05, s);
+      }
+      g.strokeStyle = "#0a0908"; g.lineWidth = 3 * u; g.beginPath(); g.moveTo(...stem(0)); for (let k = 0.1; k <= 1; k += 0.1) g.lineTo(...stem(k)); g.stroke();
+      const e = stem(0.86), f = stem(1); needles(e[0], e[1], f[0], f[1], L * 0.05, -1);
+      c.getContext("2d").drawImage(work, 0, 0);
+      return { img: c, y0, L };
+    }));
+  }
+  // Where the boughs of a near pine go, from the lowest up (the upper ones cover the ones below)
+  function nearPine(x, y, h, u) {
+    const n = Math.round(26 + h / (13 * u)), list = [];
+    for (let i = 0; i < n; i++) {
+      const f = 0.1 + 0.9 * Math.pow(i / (n - 1), 0.92), len = h * (0.012 + 0.2 * Math.pow(1 - f, 0.78));
+      for (const s of i % 2 ? [-1, 1] : [1, -1])
+        list.push({ f: f + rnd(-0.008, 0.008), s, len: len * rnd(0.82, 1.12), a: 0.34 - 0.95 * Math.pow(f, 2.2) + rnd(-0.09, 0.09), v: Math.random() * 4 | 0, p: rnd(0, 6.3) });
+      // boughs that point towards us: short and hanging, they fill the middle
+      list.push({ f, s: Math.random() < 0.5 ? 1 : -1, len: len * rnd(0.45, 0.7), a: rnd(0.7, 1.15) - 0.8 * f * f, v: Math.random() * 4 | 0, p: rnd(0, 6.3) });
+    }
+    return { x, y, h, p: rnd(0, 6.3), list };
+  }
+  const moonLight = S => (S.moonP < 0 ? 1 : Math.pow((1 - Math.cos(S.moonP * Math.PI * 2)) / 2, 0.8));   // 0 new moon, 1 full
+  function drawNearPine(g, S, t, u, T) {
+    const ml = moonLight(S);
+    const wd = windAt(S, t.x, T), bend = S.windDir * (wd * 0.028 + 0.004 * Math.sin(T * (0.7 + 60 * u / t.h) + t.p));
+    const at = f => t.x + bend * t.h * Math.pow(f, 1.8);
+    // trunk: wider at the ground, with a little light on the right
+    const w = t.h * 0.021 + 1.5 * u, side = (s, k) => { for (let i = 0; i <= 8; i++) { const f = (s > 0 ? i : 8 - i) / 8; g.lineTo(at(f) + s * k * (w * (1 - f) + (f < 0.05 ? w * 0.5 : 0)), t.y - f * t.h); } };
+    g.fillStyle = "#0a080b"; g.beginPath(); side(1, 1); side(-1, 1); g.fill();
+    g.strokeStyle = "#15111a"; g.lineWidth = Math.max(1, w * 0.16); g.beginPath();
+    for (let i = 0; i <= 5; i++) { const f = i / 5 * 0.4; g[i ? "lineTo" : "moveTo"](at(f) + w * 0.62 * (1 - f) + (i ? 0 : w * 0.3), t.y - f * t.h); }
+    g.stroke();
+    for (const b of t.list) {
+      const y = t.y - b.f * t.h;
+      if (y < -b.len) continue;                                     // above the screen
+      const sp = S.boughs[0][b.v], k = b.len / sp.L;
+      // the wind lifts the boughs on the side it blows to and presses the others against the tree; all of them tremble
+      const a = b.a - S.windDir * b.s * wd * 0.07 + (0.012 + 0.03 * wd) * Math.sin(T * 1.9 + b.p + b.f * 5) + bend * b.s * b.f;
+      g.save(); g.translate(at(b.f), y); g.scale(b.s * k, k); g.rotate(a); g.drawImage(sp.img, 0, -sp.y0);
+      if (b.s > 0 && ml > 0.05) { const li = S.boughs[1][b.v]; g.globalAlpha = ml; g.drawImage(li.img, 0, -li.y0); }   // moonlight, from the right
+      g.restore();
+    }
+  }
+  // A far pine, only its shape: its top leans with the wind and whose branches tremble a little. bend: how far its top goes (of its height)
+  function drawPine(g, px, py, h, u, bend, T, ph) {
+    const tiers = 6, w = h * 0.36;
+    const at = y => px + bend * h * Math.pow((py - y) / h, 1.8);   // the trunk's place at that height
+    const L = [], R = [];
+    for (let i = 0; i < tiers; i++) {
+      const y = py - h * (0.12 + 0.85 * i / tiers), tw = w * (1 - i / tiers) * 0.5 + u, k = Math.sin(T * 2.3 + ph + i * 1.1) * Math.abs(bend) * h * 0.07;
+      const x = at(y), y2 = y - h * 0.6 / tiers;
+      L.push([x - tw + k, y + h * 0.02], [at(y2) - tw * 0.4, y2]); R.push([x + tw + k, y + h * 0.02], [at(y2) + tw * 0.4, y2]);
+    }
+    g.moveTo(px - w * 0.06, py); g.lineTo(px - w * 0.06, py - h * 0.12);
+    for (const q of L) g.lineTo(q[0], q[1]);
+    g.lineTo(at(py - h), py - h);
+    for (let i = tiers - 1; i >= 0; i--) { g.lineTo(R[i * 2 + 1][0], R[i * 2 + 1][1]); g.lineTo(R[i * 2][0], R[i * 2][1]); }
+    g.lineTo(px + w * 0.06, py - h * 0.12); g.lineTo(px + w * 0.06, py); g.closePath();
+  }
+  function drawLand(g, S, u, T, dt) {
+    const lean = (x, h, ph) => S.windDir * (windAt(S, x, T) * 0.05 + 0.006 * Math.sin(T * (1.1 + 40 * u / h) + ph));
+    for (const l of S.layers) {
+      g.drawImage(l.img, 0, l.y0);
+      g.fillStyle = l.col; g.beginPath();
+      for (const t of l.trees) drawPine(g, t.x, t.y, t.h, u, lean(t.x, t.h, t.p), T, t.p);
+      g.fill();
+      if (!l.grass.length) continue;
+      for (const t of S.pines) drawNearPine(g, S, t, u, T);
+      g.strokeStyle = l.col; g.lineWidth = 2 * u; g.lineCap = "round"; g.beginPath();
+      for (const b of l.grass) {
+        const k = S.windDir * windAt(S, b.x, T) * b.h * 0.45 + Math.sin(T * 2.6 + b.x) * b.h * 0.05;
+        g.moveTo(b.x, b.y); g.quadraticCurveTo(b.x + b.a + k * 0.3, b.y - b.h * 0.6, b.x + b.b + k, b.y - b.h);
+      }
+      g.stroke();
+    }
+    // Now and then a gust takes a few leaves off one of the near pines: they flutter down with the wind
+    S.leafT -= dt;
+    if (S.leafT <= 0) {
+      S.leafT = rnd(12, 45);
+      const near = S.pines, t = near[Math.random() < 0.5 ? near.length - 1 : Math.random() * near.length | 0];
+      for (let i = 1 + (Math.random() * 3 | 0); i > 0; i--) {
+        const f = rnd(0.2, t.h > S.H * 0.6 ? 0.5 : 0.8);
+        S.leaves.push({ x: t.x + rnd(-0.16, 0.16) * (1 - f) * t.h, y: t.y - f * t.h, vy: rnd(13, 22) * u, sp: rnd(0.8, 1.3), p: rnd(0, 6.3), z: rnd(2.8, 4.2) * u, t: -rnd(0, 1.2), down: 0 });
+      }
+    }
+    g.fillStyle = "#6b7a5e";
+    S.leaves = S.leaves.filter(l => {
+      l.t += dt;
+      if (l.t < 0) return true;                                     // they do not all come off at once
+      if (!l.down) {
+        l.x += (S.windDir * (18 + 55 * windAt(S, l.x, T)) * l.sp + Math.sin(l.t * 2.4 + l.p) * 16) * u * dt;
+        l.y += l.vy * (1 + 0.5 * Math.sin(l.t * 4.8 + l.p)) * dt;
+        if (l.y >= S.hillY(l.x) + 3 * u) l.down = l.t;
+      }
+      const rest = l.down ? (l.t - l.down) / 4 : 0;                 // on the ground it fades away
+      g.globalAlpha = 0.85 * Math.min(1, l.t * 3) * (1 - rest);
+      const a = (l.down || l.t) * 2.2 + l.p;
+      g.beginPath(); g.ellipse(l.x, l.y, l.z, l.z * (0.2 + 0.3 * Math.abs(Math.sin(a * 1.3))), a, 0, Math.PI * 2); g.fill();
+      return rest < 1 && l.x > -20 * u && l.x < S.W + 20 * u;
+    });
+    g.globalAlpha = 1;
+  }
+  // Satellites: steady dots that cross the sky in a straight line; many fade out half way, when they enter the
+  // Earth's shadow. They are near the Earth, so they pass in front of the moon and the planets.
+  function drawSats(g, S, W, u, dt) {
+    const launch = n => {
+      const dir = Math.random() < 0.5 ? 1 : -1, v = rnd(42, 62) * u, slope = rnd(-0.22, 0.22), y = S.horizon * (slope > 0 ? rnd(0.08, 0.4) : rnd(0.35, 0.65));
+      S.sats.push({ x: dir > 0 ? -5 * u : W + 5 * u, y, vx: dir * v, vy: slope * v, n, gap: rnd(9, 12) * u / v, a: n > 1 ? 0.6 : rnd(0.55, 0.95),
+                    end: Math.random() < 0.6 ? rnd(0.45, 0.85) * W / v : 1e9, t: 0 });
+    };
+    if (!S.sats.length) {
+      S.satT -= dt; S.trainT -= dt;
+      if (S.trainT <= 0) { S.trainT = rnd(600, 1500); launch(18 + (Math.random() * 9 | 0)); }
+      else if (S.satT <= 0) { S.satT = rnd(60, 180); launch(1); }
+    }
+    g.fillStyle = "#f4f7ff";
+    S.sats = S.sats.filter(s => {
+      s.t += dt;
+      let alive = false;
+      for (let i = 0; i < s.n; i++) {
+        const t = s.t - i * s.gap;                                   // each one follows the same path a moment later
+        if (t < 0) { alive = true; continue; }
+        const x = s.x + s.vx * t, y = s.y + s.vy * t, a = s.a * Math.max(0, Math.min(1, (s.end - t) / 2.5));
+        if (x < -10 * u || x > W + 10 * u || y < -10 * u || a <= 0) continue;
+        alive = true;
+        g.globalAlpha = a * (s.n > 1 ? 0.8 + 0.2 * Math.sin(i * 2.4) : 1); g.beginPath(); g.arc(x, y, (s.n > 1 ? 1 : 1.35) * u, 0, Math.PI * 2); g.fill();
+      }
+      return alive;
+    });
+    g.globalAlpha = 1;
+  }
+  const glowImgs = {};
+  function glowSprite(rgb) {
+    if (!glowImgs[rgb]) {
+      const c = document.createElement("canvas"); c.width = c.height = 32;
+      const x = c.getContext("2d"), gr = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+      gr.addColorStop(0, `rgba(${rgb},1)`); gr.addColorStop(0.3, `rgba(${rgb},0.5)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+      x.fillStyle = gr; x.fillRect(0, 0, 32, 32);
+      glowImgs[rgb] = c;
+    }
+    return glowImgs[rgb];
+  }
+  // Moon phase: one whole cycle over the song (new at the start, full in the middle, new again at the end)
+  function moonTarget() {
+    const d = disp();
+    if (d && d.hasTrack && d.dur > 0) return Math.min(0.999, currentTime() / d.dur);
+    return (Date.now() % MOON_CYCLE) / MOON_CYCLE;
+  }
+  function drawMoon(g, mo, p, glow) {
+    const { x, y, r, img } = mo, k = Math.cos(p * Math.PI * 2), waxing = p < 0.5, lit = (1 - k) / 2;
+    const halo = g.createRadialGradient(x, y, r * 0.9, x, y, r * 3.2);
+    halo.addColorStop(0, `rgba(255,248,220,${0.03 + 0.3 * lit + glow * 0.08 * lit})`); halo.addColorStop(1, "rgba(255,248,220,0)");
+    g.fillStyle = halo; g.beginPath(); g.arc(x, y, r * 3.2, 0, Math.PI * 2); g.fill();
+    // The dark part is solid: no stars through it, only a faint earthshine
+    g.fillStyle = "#121019"; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 0.1; g.drawImage(img, x - img.width / 2, y - img.height / 2); g.globalAlpha = 1;
+    if (lit < 0.005) return;
+    g.save();
+    g.beginPath();
+    g.arc(x, y, r, -Math.PI / 2, Math.PI / 2, !waxing);                                     // the lit half
+    const a = Math.abs(k) * r;
+    if (waxing) g.ellipse(x, y, a, r, 0, Math.PI / 2, -Math.PI / 2, k > 0);                 // terminator
+    else g.ellipse(x, y, a, r, 0, Math.PI / 2, -Math.PI / 2, k < 0);
+    g.closePath(); g.clip();
+    g.drawImage(img, x - img.width / 2, y - img.height / 2);
+    g.restore();
+  }
+  // A comet: bright head, a wide curved dust tail and a thin straight blue tail
+  function drawComet(g, c, u, m) {
+    const sp = Math.hypot(c.vx, c.vy), bx = -c.vx / sp, by = -c.vy / sp;                    // backwards along its path
+    const fade = Math.min(1, c.t / 3) * (0.75 + 0.25 * m.energy);
+    const side = c.vx < 0 ? 1 : -1, L = 280 * u, ca = Math.cos(0.22), sa = side * Math.sin(0.22), dx = bx * ca - by * sa, dy = bx * sa + by * ca;   // dust tail bends a little
+    const ex = c.x + dx * L, ey = c.y + dy * L, nx = -dy * side, ny = dx * side;
+    g.save(); g.globalCompositeOperation = "lighter";
+    const dg = g.createLinearGradient(c.x, c.y, ex, ey);
+    dg.addColorStop(0, `rgba(255,236,210,${0.45 * fade})`); dg.addColorStop(0.4, `rgba(255,214,180,${0.16 * fade})`); dg.addColorStop(1, "rgba(255,200,170,0)");
+    g.fillStyle = dg; g.beginPath(); g.moveTo(c.x + nx * 3 * u, c.y + ny * 3 * u);
+    g.quadraticCurveTo(c.x + bx * L * 0.5 + nx * 14 * u, c.y + by * L * 0.5 + ny * 14 * u, ex + nx * 30 * u, ey + ny * 30 * u);
+    g.lineTo(ex - nx * 8 * u, ey - ny * 8 * u);
+    g.quadraticCurveTo(c.x + bx * L * 0.5 - nx * 4 * u, c.y + by * L * 0.5 - ny * 4 * u, c.x - nx * 3 * u, c.y - ny * 3 * u);
+    g.closePath(); g.fill();
+    const ig = g.createLinearGradient(c.x, c.y, c.x + bx * L * 1.2, c.y + by * L * 1.2);
+    ig.addColorStop(0, `rgba(150,200,255,${0.45 * fade})`); ig.addColorStop(1, "rgba(150,200,255,0)");
+    g.strokeStyle = ig; g.lineWidth = 1.6 * u; g.beginPath(); g.moveTo(c.x, c.y); g.lineTo(c.x + bx * L * 1.2, c.y + by * L * 1.2); g.stroke();
+    g.globalAlpha = 0.85 * fade; g.drawImage(glowSprite("255,240,220"), c.x - 16 * u, c.y - 16 * u, 32 * u, 32 * u);
+    g.globalAlpha = fade; g.fillStyle = "#fff"; g.beginPath(); g.arc(c.x, c.y, 2.2 * u, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+  const playingId = () => (S.st && S.st.videoId) || "";
+  function stargaze(g, W, H, vals, bass, dt, now, dpr, [ca, cb, cc]) {
+    let S = viz.scene;
+    if (!S || S.W !== W || S.H !== H) S = viz.scene = stargazeSetup(W, H);
+    const u = S.u, m = beat(vals, bass, dt), T = now / 1000;
+    S.en += (m.energy - S.en) * Math.min(1, dt * 1.5);
+    g.drawImage(S.sky, 0, 0);
+    // twinkling stars: faster and brighter with the treble
+    for (const s of S.stars) {
+      const tw = 0.45 + 0.35 * Math.sin(T * s.s + s.p) + m.treble * 0.7 * Math.max(0, Math.sin(T * (6 + s.s * 4) + s.p * 3));
+      g.globalAlpha = Math.max(0.05, Math.min(1, tw)); g.fillStyle = s.c;
+      g.fillRect(s.x, s.y, s.z, s.z);
+      if (tw > 0.95) { g.globalAlpha = (tw - 0.95) * 4; g.fillRect(s.x - s.z * 1.5, s.y + s.z / 2 - 0.5, s.z * 4, 1); g.fillRect(s.x + s.z / 2 - 0.5, s.y - s.z * 1.5, 1, s.z * 4); }
+    }
+    g.globalAlpha = 1;
+    // shooting stars, far away: on some beats, slow and faint. They fall almost parallel, as in a real shower, in
+    // a direction of its own for each song; now and then one goes another way
+    const song = playingId();
+    if (S.song !== song) { S.song = song; const a = rnd(0.3, 0.95); S.fall = Math.random() < 0.5 ? a : Math.PI - a; }
+    const spawn = str => {
+      if (S.meteors.length >= 5) return;
+      const ang = Math.random() < 0.12 ? rnd(0.2, Math.PI - 0.2) : S.fall + rnd(-0.1, 0.1), sp = (230 + str * 150) * u;
+      S.meteors.push({ x: rnd(W * 0.05, W * 0.95), y: rnd(0, S.horizon * 0.45), vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp,
+                       len: (55 + str * 55) * u, life: rnd(1.1, 1.7), t: 0, w: (0.8 + str * 0.5) * Math.max(1, u), a: 0.3 + str * 0.25,
+                       col: [ca, cb, cc][Math.random() * 3 | 0] });
+    };
+    if (m.hit > 0.5 && Math.random() < 0.45) { spawn(m.hit); if (m.hit > 0.9 && m.energy > 0.5) spawn(m.hit * 0.8); }
+    // a comet now and then, crossing the sky very slowly: from either side, at any height, up or down, big or small
+    S.cometT -= dt;
+    if (!S.comet && S.cometT <= 0) {
+      const dir = Math.random() < 0.5 ? 1 : -1, y = rnd(0.1, 0.5), vx = rnd(24, 40) * u;
+      S.comet = { x: dir > 0 ? -60 * u : W + 60 * u, y: y * H, vx: dir * vx, vy: vx * rnd(0.04, 0.24) * (y < 0.27 ? 1 : -1), k: rnd(0.6, 1.25), t: 0 };
+    }
+    if (S.comet) {
+      const c = S.comet;
+      c.t += dt; c.x += c.vx * dt; c.y += c.vy * dt;
+      const out = 420 * u * c.k;                                    // its tail is out of sight too
+      if ((c.vx < 0 ? c.x < -out : c.x > W + out) || c.y < -220 * u) { S.comet = null; S.cometT = rnd(60, 180); } else drawComet(g, c, u * c.k, m);
+    }
+    // the black hole, very far away: its gas turns, it glows with the music and flashes on strong bass
+    if (m.hit > 0.55 && bass > 0.45) S.bhFlash = Math.max(S.bhFlash, Math.min(1, m.hit));
+    S.bhFlash = Math.max(0, S.bhFlash - dt * 2.2);
+    const bh = S.bh, bw = bh.w, holeH = bw * 0.105 / 0.147;          // height of the picture for that size of the shadow
+    const live = farHole(S, holeH * 2, m, dt);
+    if (live || (S.bhImg.complete && S.bhImg.naturalWidth)) {
+      const fl = S.bhFlash * S.bhFlash * 0.6;
+      // a faint warm halo, the black shadow over it, and the black hole, dimmed by the distance
+      g.globalCompositeOperation = "lighter";
+      g.globalAlpha = 0.08 + 0.06 * m.energy + 0.06 * m.kick; g.drawImage(glowSprite("255,176,92"), bh.x - bw * 0.55, bh.y - bw * 0.36, bw * 1.1, bw * 0.72);
+      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+      g.fillStyle = "#000"; g.beginPath(); g.arc(bh.x, bh.y, bw * 0.105, 0, Math.PI * 2); g.fill();
+      g.globalCompositeOperation = "lighter";
+      g.globalAlpha = Math.min(1, 0.72 + 0.12 * m.energy + 0.5 * fl);
+      if (live) { const hw = holeH * live.width / live.height; g.drawImage(live, bh.x - hw / 2, bh.y - holeH * 0.5673, hw, holeH); }
+      else { const ih = bw * S.bhImg.naturalHeight / S.bhImg.naturalWidth; g.drawImage(S.bhImg, bh.x - bw / 2, bh.y - ih * (112 / 216), bw, ih); }
+      if (fl > 0.01) {
+        // the flash: a soft burst and a thin cross of light from the bright side of the disk
+        const fx = bh.x - bw * 0.16, fy = bh.y + bw * 0.01;
+        g.globalAlpha = 0.55 * fl; g.drawImage(glowSprite("255,214,160"), fx - bw * 0.35, fy - bw * 0.35, bw * 0.7, bw * 0.7);
+        for (const [lx, ly] of [[bw * 0.75, 1.4 * u], [1.4 * u, bw * 0.3]]) {
+          const lgr = g.createRadialGradient(fx, fy, 0, fx, fy, Math.max(lx, ly));
+          lgr.addColorStop(0, "rgba(255,240,215,0.9)"); lgr.addColorStop(1, "rgba(255,240,215,0)");
+          g.globalAlpha = fl; g.fillStyle = lgr; g.fillRect(fx - lx, fy - ly, lx * 2, ly * 2);
+        }
+      }
+      g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    }
+    // the small blue planet with a faint haze
+    const bl = S.blue, by2 = bl.y + Math.sin(T * 0.02) * 6 * u;
+    g.globalAlpha = 0.35; g.drawImage(glowSprite("150,200,255"), bl.x - bl.r * 1.8, by2 - bl.r * 1.8, bl.r * 3.6, bl.r * 3.6); g.globalAlpha = 1;
+    g.drawImage(bl.img, bl.x - bl.img.width / 2, by2 - bl.img.height / 2);
+    // the moon: one cycle over the song (it follows a jump in the song smoothly)
+    const mt = moonTarget();
+    if (S.moonP < 0) S.moonP = mt;
+    let dp = mt - S.moonP; dp -= Math.round(dp);
+    S.moonP = ((S.moonP + dp * Math.min(1, dt * 2)) % 1 + 1) % 1;
+    drawMoon(g, S.moon, S.moonP, m.energy);
+    // the giant planet and its rings; clumps in the rings go round very slowly (those behind it are hidden by it)
+    S.ringA += dt * 0.012;
+    g.drawImage(S.gpStatic, 0, 0);
+    const gp = S.gp;
+    g.save(); g.beginPath(); g.rect(0, 0, W, H); g.arc(gp.x, gp.y, gp.r, 0, Math.PI * 2); g.clip("evenodd");
+    S.ringHalf(g, false, S.ringA);
+    g.restore();
+    S.ringHalf(g, true, S.ringA);
+    // Near the Earth, so in front of the moon and every planet: satellites, and the shooting stars (they burn in the air)
+    drawSats(g, S, W, u, dt);
+    g.globalCompositeOperation = "lighter"; g.lineCap = "round";
+    S.meteors = S.meteors.filter(mt => {
+      mt.t += dt; mt.x += mt.vx * dt; mt.y += mt.vy * dt;
+      const a = mt.a * Math.sin(Math.PI * Math.min(1, mt.t / mt.life)), sp = Math.hypot(mt.vx, mt.vy);
+      const tx = mt.x - mt.vx / sp * mt.len, ty = mt.y - mt.vy / sp * mt.len;
+      const lg = g.createLinearGradient(mt.x, mt.y, tx, ty);
+      lg.addColorStop(0, "rgba(255,255,255,1)"); lg.addColorStop(0.3, mt.col); lg.addColorStop(1, "rgba(0,0,0,0)");
+      g.globalAlpha = a; g.strokeStyle = lg; g.lineWidth = mt.w;
+      g.beginPath(); g.moveTo(mt.x, mt.y); g.lineTo(tx, ty); g.stroke();
+      return mt.t < mt.life;
+    });
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    // land with its trees in the wind, and fireflies over the grass
+    drawLand(g, S, u, T, dt);
+    g.globalCompositeOperation = "lighter";
+    for (const f of S.flies) {
+      const x = f.x + Math.sin(T * f.fx * 6.28 + f.p) * f.ax + Math.sin(T * f.fx * 2.7 + f.p * 2) * f.ax * 0.4;
+      const y = f.y + Math.sin(T * f.fy * 6.28 + f.p * 1.7) * f.ay;
+      const b = Math.pow(Math.max(0, Math.sin(T * f.bf * 3.14 + f.bp)), 3) * (0.75 + 0.35 * S.en);
+      if (b < 0.02) continue;
+      g.globalAlpha = Math.min(1, b * 0.8); g.drawImage(glowSprite("214,255,120"), x - f.z * 5, y - f.z * 5, f.z * 10, f.z * 10);
+      g.globalAlpha = Math.min(1, b); g.fillStyle = "#f4ffc8"; g.fillRect(x - f.z / 2, y - f.z / 2, f.z, f.z);
+    }
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    drawCat(g, S, m, dt, now, cc);
+  }
+  // ---- The cat: hand-made pictures played like a cartoon, 12 per second, always whole (never blended).
+  // img/cat.webp holds the pictures in cells of 256 px, 10 per row, in this order. a: looking at the sky,
+  // b: ahead, c: at the viewer, d: down, e: back, f: licks a paw, g: scratches, h: kneads, i: lies down,
+  // j: lying with its eyes open, k: falls asleep, l: wakes up with a yawn.
+  const CAT_CELLS = ("a1 a2 a3 b2 b3 b4 b5 b6 c2 c3 c4 c5 c6 d2 d3 d4 d5 d6 e2 e3 e4 e5 e6 f2 f3 f4 f5 f6 f7 f8 " +
+    "g1 g2 g3 g4 g5 g6 g7 h3 h5 i3 i4 i5 i6 i7 i8 i9 i10 j2 k2 k4 l3 l4 l5 k5 k6").split(" ");
+  const CAT_ROW = 10, CAT_FPS = 12, CAT_SLEEP = 60 * 1000;   // goes to sleep after a minute without music
+  const catImg = new Image();
+  // A script is a list of pictures: "a1" one tick, "a1*20" twenty ticks
+  const script = t => t.split(" ").flatMap(x => { const [c, n] = x.split("*"); return new Array(n ? +n : 1).fill(c); });
+  const ticks = (a, b) => Math.round(rnd(a, b) * CAT_FPS);
+  const back = t => t.split(" ").reverse().join(" ");
+  // Looks somewhere: the head turns, stays there (it blinks only sometimes) and turns back to the sky
+  function catLook(turn, k, half, closed) {
+    const blink = Math.random() < 0.55 ? ` ${half} ${closed}*2 ${half}` : "";
+    return `${turn} ${k}*${ticks(1.2, 2.4)}${blink} ${k}*${ticks(0.8, 2)} ${back(turn)}`;
+  }
+  const CAT_DOWN = "b2 b3 b4*3 i3 i4 i5 i6 i7 i8 i9";
+  const CAT_ACTS = {
+    ahead: [3, () => catLook("b2 b3", "b4", "b5", "b6")],
+    viewer: [3, () => catLook("c2 c3", "c4", "c5", "c6")],
+    down: [1, () => catLook("d2 d3", "d4", "d5", "d6")],
+    behind: [2, () => catLook("c2 c3 e2 e3", "e4", "e5", "e6")],
+    lick: [3, () => "f2 f3 f4" + " f5*2 f6*2 f5*2 f6*2 f4*3".repeat(Math.round(rnd(2, 4))) + " f7 f3 f8"],
+    scratch: [2, () => "g1 g2 g3" + " g4 g5".repeat(Math.round(rnd(6, 11))) + " g6 g7"],
+    knead: [3, () => "a1*2" + " h3*3 a1 h5*3 a1".repeat(Math.round(rnd(4, 9))) + " a2 a3*4 a2"],
+    lie: [2, () => CAT_DOWN]
+  };
+  // What the cat does next. pose: "sit", "lie" or "sleep"
+  function catNext(c, quiet) {
+    const sleepy = quiet > CAT_SLEEP;
+    if (c.pose === "sleep") {
+      if (sleepy) return "k4*12 k5*5 k6*14 k5*5";                                           // slow breathing
+      c.pose = "lie"; c.lieT = rnd(5, 9);
+      return `k4*4 l3*2 l4*14 l3*2 l5*2 i10*8`;
+    }
+    if (c.pose === "lie") {
+      if (sleepy) { c.pose = "sleep"; return "i10*18 k2*4"; }
+      if (c.lieT <= 0) { c.pose = "sit"; return back(CAT_DOWN); }
+      return `j2*${ticks(2, 5)} i10*${Math.random() < 0.6 ? 2 : ticks(0.6, 1)}`;        // awake: the eyes only close for a moment
+    }
+    if (sleepy) { c.pose = "lie"; return "a2 a3*8 a2 " + CAT_DOWN; }
+    // Sitting: mostly calm, looking at the sky; between two actions there is always a quiet moment
+    const calm = `a1*${ticks(2.5, 6.5)}`, r = Math.random();
+    if (c.acted || r < 0.5) {
+      c.acted = false;
+      return calm + (r < 0.32 ? " a2 a3*2 a2" : r < 0.45 ? ` a2 a3*${ticks(0.6, 1)} a2` : "") + " a1*6";
+    }
+    c.acted = true;
+    const names = Object.keys(CAT_ACTS).filter(k => k !== c.last && (k !== "lie" || !quiet));   // lies down to listen, only with music
+    let pick = Math.random() * names.reduce((n, k) => n + CAT_ACTS[k][0], 0);
+    c.last = names.find(k => (pick -= CAT_ACTS[k][0]) < 0) || names[0];
+    if (c.last === "lie") { c.pose = "lie"; c.lieT = rnd(20, 45); }
+    return CAT_ACTS[c.last][1]();
+  }
+  function drawCat(g, sc, m, dt, now, color) {
+    const u = sc.u, live = !!(S.st && S.st.playing), c = viz.cat || (viz.cat = { t: 0, q: [], notes: [], noteT: 0, zs: [], zT: 0, lieT: 0, since: now });
+    let quiet = live ? 0 : now - (S.playedAt || c.since);
+    if (quiet < 1500) quiet = 0;                                    // the gap between two songs is not a pause
+    if (!c.pose) c.pose = quiet > CAT_SLEEP ? "sleep" : "sit";
+    c.lieT -= dt; c.t += dt * CAT_FPS;
+    while (c.t >= 1 || !c.cell) {
+      if (!c.q.length) c.q = script(catNext(c, quiet));
+      c.cell = c.q.shift(); c.t = Math.max(0, c.t - 1);
+    }
+    if (!catImg.src) catImg.src = "img/cat.webp";
+    if (!catImg.complete || !catImg.naturalWidth) return;
+    if (!sc.cat) {                                                    // all the pictures at the size of this screen, once
+      const w = Math.round(72 * u / 383 * 512), rows = Math.ceil(CAT_CELLS.length / CAT_ROW), cv = document.createElement("canvas");
+      cv.width = w * CAT_ROW; cv.height = w * rows;
+      const cg = cv.getContext("2d"); cg.imageSmoothingQuality = "high";
+      CAT_CELLS.forEach((_, i) => { const x = i % CAT_ROW, y = i / CAT_ROW | 0; cg.drawImage(catImg, x * 256, y * 256, 256, 256, x * w, y * w, w, w); });
+      // the same pictures as shadows of the night, to darken it when there is little moon
+      const dark = document.createElement("canvas"); dark.width = cv.width; dark.height = cv.height;
+      const dg = dark.getContext("2d"); dg.drawImage(cv, 0, 0); dg.globalCompositeOperation = "source-in"; dg.fillStyle = "#080820"; dg.fillRect(0, 0, dark.width, dark.height);
+      sc.cat = { w, img: cv, dark };
+    }
+    const w = sc.cat.w, i = CAT_CELLS.indexOf(c.cell);
+    const sx = i % CAT_ROW * w, sy = (i / CAT_ROW | 0) * w, x = Math.round(sc.catX - w * 200 / 512), y = Math.round(sc.catY + 3.6 * u - w * 469.5 / 512);
+    g.drawImage(sc.cat.img, sx, sy, w, w, x, y, w, w);
+    // the moon lights it: bright under a full moon, in the dark with a new one
+    g.globalAlpha = 0.62 * (1 - moonLight(sc)); g.drawImage(sc.cat.dark, sx, sy, w, w, x, y, w, w); g.globalAlpha = 1;
+    // little music notes rise from it all the time while music plays, a bit sooner on strong beats
+    const low = "ijkl".includes(c.cell[0]), hy = sc.catY - (low ? 50 : 76) * u;
+    c.noteT -= dt * (m.hit > 0.7 ? 6 : 1);
+    if (!quiet && c.noteT <= 0) {
+      c.noteT = rnd(0.7, 1.2); c.notes.push({ x: rnd(-14, 14), t: 0, s: Math.random() < 0.5 ? "\u266a" : "\u266b", d: rnd(-1, 1) });
+    }
+    g.textAlign = "center"; g.fillStyle = color; g.font = `${15 * u}px "Segoe UI Symbol", "Segoe UI", sans-serif`;
+    c.notes = c.notes.filter(n => (n.t += dt) < 1.8);
+    for (const n of c.notes) { g.globalAlpha = Math.min(1, n.t * 6) * (1 - n.t / 1.8); g.fillText(n.s, sc.catX + (n.x + n.d * 10 * n.t) * u, hy - 26 * n.t * u); }
+    // zzz above it a couple of seconds after it falls asleep, only without music: they rise slowly, growing and swaying
+    const asleep = quiet > 0 && c.pose === "sleep" && /^k[456]$/.test(c.cell);
+    c.zT = asleep ? c.zT - dt : 1.5;
+    if (asleep && c.zT <= 0) { c.zT = 1.3; c.zs.push(0); }
+    c.zs = c.zs.map(z => z + dt).filter(z => z < 3.6);
+    g.fillStyle = "#cfc6ff";
+    for (const z of c.zs) {
+      const k = z / 3.6;
+      g.globalAlpha = 0.9 * Math.min(1, z * 3) * (1 - k); g.font = `bold ${(8 + 9 * k) * u}px "Segoe UI", sans-serif`;
+      g.fillText("z", sc.catX + (12 + 24 * k + 4 * Math.sin(z * 2)) * u, sc.catY - (44 + 42 * k) * u);
+    }
+    g.globalAlpha = 1;
+  }
+
   function sizeFsCanvas() {
-    const c = $("fsCanvas"), dpr = window.devicePixelRatio || 1;
-    c.width = Math.round(innerWidth * dpr); c.height = Math.round(innerHeight * dpr);
+    const dpr = window.devicePixelRatio || 1;
+    const c = $("fsCanvas"), w = Math.round(innerWidth * dpr), h = Math.round(innerHeight * dpr);
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   }
   function renderFsViz() {
     const on = S.fs && S.fsKind === "viz";
     $("fsViz").hidden = !on;
     if (!on && S.fxOpen) toggleFxMenu(false);
-    if (FS_MODES.indexOf(S.fsVizMode) < 0) S.fsVizMode = S.fsVizMode === "wave" ? "scope" : "bars";   // effect that no longer exists (wave → oscilloscope, volcano → bars)
+    // effect that no longer exists: wave → oscilloscope, gravity assist, black hole and runner → stargazing cat, volcano → bars
+    if (FS_MODES.indexOf(S.fsVizMode) < 0) S.fsVizMode = { wave: "scope", slingshot: "stargaze", blackhole: "stargaze", runner: "stargaze" }[S.fsVizMode] || "bars";
     post("cmd:vizfast|" + (on ? 1 : 0));
     syncVizData();
     $("fsModeName").textContent = t(MODE_NAME[S.fsVizMode] || "mBars");
@@ -1116,7 +1457,7 @@
       { id: "album", label: t("goAlbum"), flags: d.album || d.albumId ? "" : "d" },
       { id: "artist", label: t("goArtist"), flags: d.artist || d.artistId ? "" : "d" },
       { id: "lyrics", label: t("moreLyrics") },
-      { id: "share", label: t("moreShare"), flags: d.videoId ? "" : "d" });
+      { id: "share", label: t("share") + "…", flags: d.videoId ? "" : "d" });
     if (video) {
       const cur = (S.cfg && S.cfg.videoQuality) || "auto";
       items.push({ flags: "s", label: "-" }, { label: t("videoQuality") });
@@ -1124,15 +1465,21 @@
         .forEach(([q, l]) => items.push({ level: 1, id: "q:" + q, label: l, flags: q === cur ? "c" : "" }));
     }
     nativeMenuAt(x, y, items, id => {
+      if (id === "share") { shareItem(d.title, d.artist, "watch?v=" + encodeURIComponent(d.videoId)); return; }
       if (id === "radio") { post("cmd:play|" + JSON.stringify({ v: d.videoId, l: "RDAMVM" + d.videoId })); return; }
       if (id === "save") { addMenuAt(x, y, true, [trackFromState(d)], d.title); return; }   // stays in full screen
       if (id === "like") { toggleLike(); return; }
-      if (id === "share") { post("copy:https://music.youtube.com/watch?v=" + encodeURIComponent(d.videoId)); toast(t("moreCopied")); return; }
       if (id.indexOf("q:") === 0) { post("set:videoQuality=" + id.slice(2)); return; }
       post("fs:0");
       if (id === "lyrics") { if (S.mode !== "lyrics") setMode("lyrics"); return; }
       openFromPlayer(id, id === "album" ? d.albumId : d.artistId, id === "album" ? d.album : d.artist);
     }, true);
+  }
+  // Share a song or a playlist with the share window of Windows (it also copies the link). Without it, the link is copied
+  let shareLink = "";
+  function shareItem(title, sub, path) {
+    shareLink = "https://music.youtube.com/" + path;
+    post("share:" + [shareLink, [title, sub].filter(Boolean).join(" - ") || "Michiamp"].map(clean).join("\t"));
   }
   // Artist or album of the song that is playing: straight to its page (or a search when its page is not known)
   function openFromPlayer(kind, browseId, name) {
@@ -1184,6 +1531,18 @@
   }
 
   // ============================================================ Local lists
+  // Lists read from the file: whatever is not a list or a song is left out, the rest is kept
+  function cleanLists(d) {
+    const str = x => (typeof x === "string" || typeof x === "number" ? String(x) : ""), ids = new Set();
+    return (Array.isArray(d) ? d : []).filter(l => l && typeof l === "object" && Array.isArray(l.items)).map(l => {
+      let id = str(l.id);
+      if (!id || ids.has(id)) id = uid();
+      ids.add(id);
+      const items = l.items.filter(x => x && /^[\w-]{6,20}$/.test(str(x.v)))
+        .map(x => Object.assign({}, x, { v: str(x.v), title: str(x.title), artist: str(x.artist), dur: str(x.dur), thumb: str(x.thumb) }));
+      return Object.assign({}, l, { id, name: str(l.name) || "?", items });
+    });
+  }
   function saveLists() { post("lists:" + JSON.stringify(S.lists)); }
   function findList(id) { return S.lists.find(l => l.id === id); }
 
@@ -1364,7 +1723,8 @@
   }
   function localPrev() {
     if (!S.local) return;
-    if (currentTime() > 3) { post("cmd:seek|0"); return; }
+    if (currentTime() > 3) { seekTo(0); return; }
+    S.seekHold = null;
     S.local.pos = Math.max(0, S.local.pos - 1);
     playLocalCurrent();
   }
@@ -1378,13 +1738,20 @@
   }
 
   // ---- playback actions (shared)
-  function doNext() { if (S.local) localNext(false); else post("cmd:next"); }
+  // Each of these ends a jump that was still on its way (S.seekHold); otherwise the bar stayed where that jump was going
+  function doNext() { S.seekHold = null; if (S.local) localNext(false); else post("cmd:next"); }
   // Stop, like classic players: pause and back to the start of the song
-  function doStop() { post("cmd:stop"); }
-  function doPrev() { if (S.local) localPrev(); else post("cmd:prev"); }
+  function doStop() { S.seekHold = null; post("cmd:stop"); holdBar(0); }
+  // Previous: back to the start of the song, or to the song before during its first seconds
+  function doPrev() {
+    if (S.local) { localPrev(); return; }
+    if (currentTime() > 3) { seekTo(0); return; }
+    S.seekHold = null; post("cmd:prev");
+  }
   function playTarget(tg, label) {
     if (!tg || (!tg.v && !tg.l)) return;
     localStop();
+    S.seekHold = null;
     post("cmd:play|" + JSON.stringify({ v: tg.v || "", l: tg.l || "" }));
     if (label) toast("▶ " + label);
   }
@@ -1501,7 +1868,7 @@
           <div class="listRow${S.local && S.local.id === l.id ? " playing" : ""}" data-l="${esc(l.id)}">
             ${listCover(l)}
             <span class="tx"><div class="t">${esc(l.name)}</div><div class="s">${esc(songCount(l.items.length))}</div></span>
-            <span class="acts">${upload ? `<button class="cb sm" data-a="upload" title="${esc(t("plUpload"))}">${svg("i-upload")}</button>` : ""}<button class="cb sm" data-a="playList" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+            <span class="acts">${upload ? `<button class="cb sm" data-a="upload" title="${esc(t("plUpload"))}">${svg("i-upload")}</button>` : ""}<button class="cb sm" data-a="rename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="delete" title="${esc(t("del"))}">${svg("i-trash")}</button><button class="cb sm" data-a="playList" title="${esc(t("play"))}">${svg("i-play")}</button></span>
           </div>`).join("");
   }
   function plSub(l) {
@@ -1520,7 +1887,7 @@
           <div class="listRow" data-pl="${esc(l.id)}">
             <span class="cover">${l.thumb ? `<img src="${esc(l.thumb)}" alt="">` : svg("i-queue")}</span>
             <span class="tx"><div class="t">${esc(l.title)}</div><div class="s">${esc(plSub(l))}</div></span>
-            <span class="acts"><button class="cb sm" data-a="plPlay" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+            <span class="acts"><button class="cb sm" data-a="plRename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="plDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button><button class="cb sm" data-a="plPlay" title="${esc(t("play"))}">${svg("i-play")}</button></span>
           </div>`).join("");
     if (S.lists.length) {
       html += `<div class="paneHead sub"><span class="withIcon">${svg("i-pc")}${esc(t("myLists"))}</span></div>` +
@@ -1552,10 +1919,36 @@
           <span class="acts">${it.set ? `
             <button class="act" data-a="plUp" title="${esc(t("moveUp"))}">${svg("i-up")}</button>
             <button class="act" data-a="plDown" title="${esc(t("moveDown"))}">${svg("i-down")}</button>
-            <button class="act" data-a="plRemove" title="${esc(t("remove"))}">${svg("i-x")}</button>` : ""}
+            <button class="act" data-a="plRemove" title="${esc(t("remove"))}">${svg("i-trash")}</button>` : ""}
             <span class="d">${esc(it.dur)}</span>
           </span></li>`).join("") + `</ol>`;
     box.innerHTML = html;
+  }
+  // Rename or delete a playlist of the account (it always asks first). They resolve to the new name / true, or null.
+  async function plRename(id, title) {
+    const nm = ((await ask(t("rename"), title || "", true)) || "").trim().slice(0, 150);
+    if (!nm || nm === title) return null;
+    const r = await plCall("rename", { id, title: nm });
+    if (!r.ok) { toast(t("plEditError")); return null; }
+    const l = (S.pl.lists || []).find(x => x.id === id); if (l) l.title = nm;
+    if (S.pl.open && S.pl.open.id === id) S.pl.open.title = nm;
+    plTouched();
+    return nm;
+  }
+  async function plDelete(id, title) {
+    if (!(await ask(tf("plDeleteConfirm", title || ""), "", false))) return null;
+    const r = await plCall("delete", { id });
+    if (!r.ok) { toast(t("plEditError")); return null; }
+    toast(tf("plDeleted", title || ""));
+    S.pl.lists = (S.pl.lists || []).filter(x => x.id !== id);
+    if (S.pl.openId === id) { S.pl.openId = ""; S.pl.open = null; }
+    plTouched();
+    return true;
+  }
+  function plTouched() {
+    delete S.library.data.playlists;                                // read again when the library is next shown
+    if (S.mode === "queue" && S.qTab === "lists") renderLists();
+    plChanged();
   }
   // Account playlist actions (from the lists panel). Returns true when the click was one of them.
   async function plClick(e) {
@@ -1564,7 +1957,10 @@
     if (act === "plRefresh") { loadPl(); return true; }
     if (row) {
       const id = row.dataset.pl;
-      if (act === "plPlay") playTarget({ l: id }, (S.pl.lists || []).filter(x => x.id === id).map(x => x.title)[0]);
+      const title = (S.pl.lists || []).filter(x => x.id === id).map(x => x.title)[0] || "";
+      if (act === "plPlay") playTarget({ l: id }, title);
+      else if (act === "plRename") await plRename(id, title);
+      else if (act === "plDelete") await plDelete(id, title);
       else { plOpen(id); $("panel").scrollTop = 0; }
       return true;
     }
@@ -1573,14 +1969,7 @@
     if (!o || !signedIn()) return false;
     if (act === "plBack") { S.pl.openId = ""; S.pl.open = null; renderLists(); return true; }
     if (act === "plPlay") { playTarget({ l: o.id }, o.title); return true; }
-    if (act === "plRename") {
-      const nm = await ask(t("rename"), o.title || "", true);
-      if (!nm) return true;
-      const r = await plCall("rename", { id: o.id, title: nm.slice(0, 150) });
-      if (!r.ok) { toast(t("plEditError")); return true; }
-      o.title = nm.slice(0, 150); renderLists(); plChanged();
-      return true;
-    }
+    if (act === "plRename") { await plRename(o.id, o.title); return true; }
     if (act === "plPrivacy") {
       const items = [{ label: t("plPrivacy"), flags: "h" }].concat(["PRIVATE", "UNLISTED", "PUBLIC"].map(p => ({ id: p, label: t(PRIV_KEYS[p]), flags: o.privacy === p ? "c" : "" })));
       nativeMenu(a, items, async p => {
@@ -1590,15 +1979,7 @@
       });
       return true;
     }
-    if (act === "plDelete") {
-      if (!(await ask(tf("plDeleteConfirm", o.title || ""), "", false))) return true;
-      const r = await plCall("delete", { id: o.id });
-      if (!r.ok) { toast(t("plEditError")); return true; }
-      toast(tf("plDeleted", o.title || ""));
-      S.pl.openId = ""; S.pl.open = null; S.pl.lists = (S.pl.lists || []).filter(x => x.id !== o.id);
-      renderLists(); plChanged();
-      return true;
-    }
+    if (act === "plDelete") { await plDelete(o.id, o.title); return true; }
     const li = e.target.closest(".item");
     if (!li) return false;
     const i = +li.dataset.i, it = o.items[i];
@@ -1666,9 +2047,32 @@
           <span class="acts">
             <button class="act" data-a="up" title="${esc(t("moveUp"))}">${svg("i-up")}</button>
             <button class="act" data-a="down" title="${esc(t("moveDown"))}">${svg("i-down")}</button>
-            <button class="act" data-a="remove" title="${esc(t("remove"))}">${svg("i-x")}</button>
+            <button class="act" data-a="remove" title="${esc(t("remove"))}">${svg("i-trash")}</button>
             <span class="d">${esc(it.dur)}</span>
           </span></li>`).join("") + `</ol>` : `<div class="state">${esc(t("listEmpty"))}</div>`);
+  }
+
+  async function localRename(l) {
+    const nm = l && ((await ask(t("rename"), l.name, true)) || "").trim();
+    if (nm) { l.name = nm.slice(0, 80); saveLists(); renderLists(); }
+  }
+  async function localDelete(l) {
+    if (!l || !(await ask(tf("deleteConfirm", l.name), "", false))) return;
+    if (S.local && S.local.id === l.id) localStop();
+    S.lists = S.lists.filter(x => x !== l);
+    if (S.openList === l.id) S.openList = null;
+    saveLists(); renderLists();
+  }
+  // A local list changed: if it is playing, keep going from the same song
+  function localEdited(l, change) {
+    const playing = S.local && S.local.id === l.id, cur = playing ? l.items[S.local.order[S.local.pos]] : null;
+    change();
+    if (playing) {
+      const ci = cur ? l.items.indexOf(cur) : -1;
+      if (ci < 0) localStop();
+      else { S.local.order = buildOrder(l.items.length, ci); S.local.pos = S.localOpts.shuffle ? 0 : ci; saveLocal(); }
+    }
+    saveLists(); renderLists();
   }
 
   $("listsView").addEventListener("click", async e => {
@@ -1679,51 +2083,111 @@
     if (act === "new") { const l = await newList([]); if (l) { S.openList = l.id; renderLists(); } return; }
     if (row && !open) {
       if (act === "playList") localStart(row.dataset.l, 0);
+      else if (act === "rename") localRename(findList(row.dataset.l));
+      else if (act === "delete") localDelete(findList(row.dataset.l));
       else { S.openList = row.dataset.l; renderLists(); $("panel").scrollTop = 0; }
       return;
     }
     if (!open) return;
     if (act === "closeList") { S.openList = null; renderLists(); return; }
     if (act === "playList") { localStart(open.id, 0); return; }
-    if (act === "rename") {
-      const nm = await ask(t("rename"), open.name, true);
-      if (nm) { open.name = nm.slice(0, 80); saveLists(); renderLists(); }
-      return;
-    }
-    if (act === "delete") {
-      if (await ask(tf("deleteConfirm", open.name), "", false)) {
-        if (S.local && S.local.id === open.id) localStop();
-        S.lists = S.lists.filter(l => l !== open); S.openList = null; saveLists(); renderLists();
-      }
-      return;
-    }
+    if (act === "rename") { localRename(open); return; }
+    if (act === "delete") { localDelete(open); return; }
     if (!li) return;
     const i = +li.dataset.i;
     if (act === "remove" || act === "up" || act === "down") {
-      const playingThis = S.local && S.local.id === open.id;
-      const cur = playingThis ? open.items[S.local.order[S.local.pos]] : null;
-      if (act === "remove") open.items.splice(i, 1);
-      else {
-        const j = act === "up" ? i - 1 : i + 1;
-        if (j < 0 || j >= open.items.length) return;
-        [open.items[i], open.items[j]] = [open.items[j], open.items[i]];
-      }
-      if (playingThis) {   // rebuild the order keeping the current song
-        const ci = cur ? open.items.indexOf(cur) : -1;
-        if (ci < 0) localStop();
-        else { S.local.order = buildOrder(open.items.length, ci); S.local.pos = S.localOpts.shuffle ? 0 : ci; saveLocal(); }
-      }
-      saveLists(); renderLists();
+      const j = act === "up" ? i - 1 : i + 1;
+      if (act !== "remove" && (j < 0 || j >= open.items.length)) return;
+      localEdited(open, () => {
+        if (act === "remove") open.items.splice(i, 1);
+        else [open.items[i], open.items[j]] = [open.items[j], open.items[i]];
+      });
       return;
     }
     localStart(open.id, i);
+  });
+
+  // ---- Change the order of a list by dragging its songs. can(li): whether that row can move; drop(from, to): the song
+  // at place `from` was let go at place `to` (counted without it)
+  function dragSort(box, can, drop) {
+    let d = null, muteClick = 0;
+    const line = document.createElement("div");
+    line.className = "dropLine";
+    const stop = () => {
+      if (!d) return;
+      if (d.on) { d.li.classList.remove("dragging"); document.body.classList.remove("sorting"); line.remove(); cancelAnimationFrame(d.raf); }
+      d = null;
+    };
+    const place = () => {
+      const rows = Array.from(d.ol.querySelectorAll(":scope > .item"));
+      let k = rows.findIndex(x => { const r = x.getBoundingClientRect(); return d.y < r.top + r.height / 2; });
+      if (k < 0) k = rows.length;
+      d.k = k;
+      const o = d.ol.getBoundingClientRect(), r = (rows[k] || rows[rows.length - 1]).getBoundingClientRect();
+      line.style.top = Math.round((rows[k] ? r.top : r.bottom) - o.top) + "px";
+    };
+    const scroll = () => {                                            // near the edges the list moves by itself
+      if (!d || !d.on) return;
+      if (!d.li.isConnected) { stop(); return; }                      // the list was drawn again meanwhile
+      const p = $("panel"), r = p.getBoundingClientRect(), up = r.top + 48 - d.y, down = d.y - (r.bottom - 48);
+      if (up > 0) p.scrollTop -= Math.min(14, up / 3); else if (down > 0) p.scrollTop += Math.min(14, down / 3);
+      place();
+      d.raf = requestAnimationFrame(scroll);
+    };
+    box.addEventListener("dragstart", e => e.preventDefault());
+    box.addEventListener("pointerdown", e => {
+      const li = e.target.closest(".item");
+      if (e.button || e.pointerType === "touch" || !li || e.target.closest("button") || !can(li)) return;
+      d = { li, ol: li.parentNode, y0: e.clientY, y: e.clientY, id: e.pointerId, on: false };
+    });
+    window.addEventListener("pointermove", e => {
+      if (!d || e.pointerId !== d.id) return;
+      d.y = e.clientY;
+      if (d.on || Math.abs(d.y - d.y0) < 6) return;
+      d.on = true; d.li.classList.add("dragging"); document.body.classList.add("sorting"); d.ol.appendChild(line);
+      scroll();
+    });
+    window.addEventListener("pointerup", e => {
+      if (!d || e.pointerId !== d.id) return;
+      if (!d.on) { d = null; return; }
+      const from = Array.from(d.ol.querySelectorAll(":scope > .item")).indexOf(d.li), to = d.k > from ? d.k - 1 : d.k, ok = d.li.isConnected;
+      muteClick = performance.now();
+      stop();
+      if (ok && from >= 0 && to !== from) drop(from, to);
+    });
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("blur", stop);
+    // letting go is not a click on the song
+    window.addEventListener("click", e => { if (muteClick && performance.now() - muteClick < 80) { e.stopPropagation(); e.preventDefault(); } muteClick = 0; }, true);
+  }
+  const moveItem = (a, from, to) => a.splice(to, 0, a.splice(from, 1)[0]);
+  // YouTube moves an entry "before" another one (none: to the end)
+  const plMove = (id, items, to) => plCall("move", { id, set: items[to].set, before: items[to + 1] ? items[to + 1].set : "" });
+  dragSort($("listsView"), li => li.dataset.i != null && (S.openList ? true : !!(S.pl.open && !S.pl.open.loading && S.pl.open.items[+li.dataset.i] && S.pl.open.items[+li.dataset.i].set)), async (from, to) => {
+    const l = S.openList && findList(S.openList);
+    if (l) { localEdited(l, () => moveItem(l.items, from, to)); return; }
+    const o = S.pl.open;
+    moveItem(o.items, from, to); renderLists();
+    const r = await plMove(o.id, o.items, to);
+    if (!r.ok) { toast(t("plEditError")); plOpen(o.id); }
+  });
+  // In the page of a playlist of the user
+  dragSort($("searchResults"), li => { const it = resultIndex[+li.dataset.k]; return !!(it && it.set); }, async (from, to) => {
+    const pg = S.nav[S.nav.length - 1], s = pg && pg.data && pg.data.sections.find(x => x.items.some(it => it.set));
+    if (!s) return;
+    if (pg.data.more) to = Math.min(to, s.items.length - 2);          // only the first songs are shown: after the last one there are others
+    if (to === from) return;
+    const before = s.items.slice(), show = () => { const top = $("panel").scrollTop; if (S.mode === "search" && S.nav[S.nav.length - 1] === pg) { renderSearch(); $("panel").scrollTop = top; } };
+    moveItem(s.items, from, to); show();
+    const r = await plMove(pg.id.replace(/^VL/, ""), s.items, to);
+    if (!r.ok) { toast(t("plEditError")); s.items = before; show(); }
   });
 
   $("queueList").addEventListener("click", e => {
     const li = e.target.closest(".item");
     if (!li) return;
     if (S.local && li.dataset.p != null) { S.local.pos = +li.dataset.p; playLocalCurrent(); }
-    else if (li.dataset.i != null) post("cmd:playIndex|" + li.dataset.i);
+    else if (li.dataset.i != null) { S.seekHold = null; post("cmd:playIndex|" + li.dataset.i); }
   });
   $("queueRefresh").onclick = () => { if (!S.local) post("cmd:queue"); renderQueue(); };
   $("queueSave").onclick = () => { toast(t("queueSaving")); post("cmd:queueData"); };
@@ -1752,7 +2216,7 @@
     return `<li class="item${playing ? " playing" : ""}" data-k="${k}">
       <span class="n"><span class="num">${esc(it.n || "")}</span>${svg("i-play")}${svg("i-vol")}</span>${img(it.thumb || (extra && extra.pageThumb))}
       <span class="tx"><div class="t">${esc(it.title)}</div><div class="s">${esc(it.sub)}</div></span>
-      <span class="acts">${canAdd ? `<button class="act" data-a="add" title="${esc(t("plSave"))}">${svg("i-add")}</button>` : ""}<span class="d">${esc(it.dur || "")}</span></span></li>`;
+      <span class="acts">${canAdd ? `<button class="act" data-a="add" title="${esc(t("plSave"))}">${svg("i-add")}</button>` : ""}${it.set || it.liked ? `<button class="act keep" data-a="unlist" title="${esc(t(it.liked ? "moreUnlike" : "remove"))}">${svg("i-trash")}</button>` : ""}<span class="d">${esc(it.dur || "")}</span></span></li>`;
   }
   function cardHtml(it) {
     const k = addIdx(it);
@@ -1871,6 +2335,22 @@
     loadLibrary();
   }
 
+  // A playlist of the user: YouTube says so, or it is in the list of the ones that can be edited
+  const isOwnPage = pg => /^VLPL/.test(pg.id) && !!pg.data && (!!pg.data.own || (S.pl.lists || []).some(l => "VL" + l.id === pg.id));
+  async function pageAction(act, pg) {
+    const id = pg.id.slice(2), title = (pg.data.header && pg.data.header.title) || pg.title || "";
+    if (act === "pageShare") { shareItem(title, "", "playlist?list=" + encodeURIComponent(id)); return; }
+    if (act === "pageRename") {
+      const nm = await plRename(id, title);
+      if (nm) { pg.title = nm; if (pg.data.header) pg.data.header.title = nm; if (S.mode === "search") renderSearch(); }
+      return;
+    }
+    if (await plDelete(id, title)) {
+      const i = S.nav.indexOf(pg);
+      if (i >= 0) goBack(i);
+      if (S.mode === "search" && !S.search.query && !S.nav.length) { loadLibrary(); renderSearch(); }
+    }
+  }
   function renderPage(pg) {
     const box = $("searchResults");
     if (pg.loading) {
@@ -1882,22 +2362,20 @@
     const d = pg.data;
     if (!d || d.error) { box.innerHTML = crumbsHtml() + `<div class="state">${esc(t("pageError"))}</div>`; return; }
     const h = d.header;
-    const tracks = (d.sections || []).filter(s => !s.cards).reduce((a, s) => a.concat(s.items), []).filter(x => x.t && x.t.v);
     let html = crumbsHtml();
     if (h) {
-      const btns = `<div class="bBtns">
-          ${h.play ? `<button class="btn" data-a="pagePlay">${svg("i-play")}${esc(t("play"))}</button>
-          <button class="btn ghost" data-a="pageShuffle">${svg("i-shuffle")}${esc(t("shuffleBtn"))}</button>` : ""}
-          ${tracks.length ? `<button class="btn ghost" data-a="pageSave">${svg("i-add")}${esc(t("saveToLists"))}</button>` : ""}
-        </div>`;
-      // Pages without a header from YouTube (some upload pages) only get the buttons
+      // Play (shuffle and saving are already in the player), and what can be done with a playlist
+      const own = isOwnPage(pg), pl = /^VLPL/.test(pg.id);
+      const btns = h.play ? `<div class="bBtns"><button class="btn" data-a="pagePlay">${svg("i-play")}${esc(t("play"))}</button>` +
+        (own ? `<button class="cb sm" data-a="pageRename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="pageDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button>` : "") +
+        (pl ? `<button class="cb sm" data-a="pageShare" title="${esc(t("share"))}">${svg("i-share")}</button>` : "") + `</div>` : "";
+      // Pages without a header from YouTube (some upload pages) only get the button
       const title = h.title || pg.title;
       html += title ? `<div class="bHead">${img(h.thumb || pg.thumb)}<div class="bt"><div class="bTitle">${esc(title)}</div><div class="bSub">${esc(h.sub)}</div>${btns}</div></div>`
         : `<div class="bHead plain">${btns}</div>`;
     }
     html += sectionsHtml(d.sections || [], h && h.thumb, h && h.sub);
     box.innerHTML = html || `<div class="state">${esc(t("noResults"))}</div>`;
-    pg.tracks = tracks;
     // Opened from the song that is playing: bring that song into view
     if (pg.fromPlayer && !pg.shown) { pg.shown = true; const cur = box.querySelector(".item.playing"); if (cur) cur.scrollIntoView({ block: "center" }); }
   }
@@ -1944,6 +2422,56 @@
     else if (it.t && (it.t.v || it.t.l)) playTarget(it.t, it.title);
   }
 
+  // Liked songs (in the library, or the page of that playlist): taking a song out is removing its like. It is easy to
+  // put back, so it is not asked: it can be undone
+  const unliked = new Set();                                         // taken out while the library is still loading
+  async function unlike(pg, it, btn) {
+    const list = () => { const s = pg ? pg.data.sections.find(x => x.items.some(y => y.liked)) : S.library.data.liked; return (s && s.items) || []; };
+    const show = () => {
+      if (S.mode !== "search" || S.nav[S.nav.length - 1] !== pg) return;
+      const top = $("panel").scrollTop;
+      if (pg) renderSearch(); else if (S.library.kind === "liked" && !S.search.data) renderLibraryList();
+      $("panel").scrollTop = top;
+    };
+    btn.disabled = true;
+    const r = await plCall("like", { v: it.v, on: false });
+    if (!r.ok) { btn.disabled = false; toast(t("plEditError")); return; }
+    unliked.add(it.v);
+    const items = list(), i = items.findIndex(y => y.v === it.v), song = i < 0 ? it : items.splice(i, 1)[0];
+    if (pg) delete S.library.data.liked;
+    show();
+    undoable(tf("unliked", song.title), async () => {
+      const u = await plCall("like", { v: song.v, on: true });
+      if (!u.ok) { toast(t("plEditError")); return; }
+      unliked.delete(song.v);
+      const now = list();
+      if (!now.some(y => y.v === song.v)) now.splice(Math.max(0, Math.min(i, now.length)), 0, song);
+      show();
+    });
+  }
+  let undoT = 0;
+  function undoable(text, undo) {
+    clearTimeout(undoT);
+    $("undoText").textContent = text; $("undo").hidden = false;
+    $("undoBtn").onclick = () => { clearTimeout(undoT); $("undo").hidden = true; undo(); };
+    undoT = setTimeout(() => { $("undo").hidden = true; }, 7000);
+  }
+  // Take a song out of one of the user's playlists, from the page of the playlist
+  async function unlist(pg, it, btn) {
+    if (btn.disabled) return;
+    if (it.liked) { unlike(pg, it, btn); return; }
+    if (!pg || !pg.data) return;
+    btn.disabled = true;
+    const id = pg.id.replace(/^VL/, "");
+    const r = await plCall("remove", { id, v: it.v, set: it.set });
+    if (!r.ok) { btn.disabled = false; toast(t("plEditError")); return; }
+    for (const s of pg.data.sections) s.items = s.items.filter(x => x.set !== it.set);
+    const top = $("panel").scrollTop;
+    if (S.mode === "search" && S.nav[S.nav.length - 1] === pg) { renderSearch(); $("panel").scrollTop = top; }
+    plChanged();
+    if (S.pl.open && S.pl.open.id === id) plOpen(id);
+  }
+
   $("searchResults").addEventListener("click", e => {
     const cr = e.target.closest("[data-crumb]");
     if (cr) { goBack(+cr.dataset.crumb); return; }
@@ -1954,20 +2482,12 @@
     const a = e.target.closest("[data-a]");
     const pg = S.nav[S.nav.length - 1];
     if (a && a.dataset.a === "pagePlay" && pg && pg.data && pg.data.header) { playTarget(pg.data.header.play, pg.data.header.title); return; }
-    if (a && a.dataset.a === "pageShuffle" && pg && pg.data && pg.data.header) {
-      playTarget(pg.data.header.play, pg.data.header.title);
-      setTimeout(() => post("cmd:shuffle"), 2000);
-      return;
-    }
-    if (a && a.dataset.a === "pageSave" && pg) {
-      const h = pg.data.header || {};
-      addMenu(a, (pg.tracks || []).map(x => trackFromItem(x, h.thumb, h.sub)), h.title);
-      return;
-    }
+    if (a && /^page(Rename|Delete|Share)$/.test(a.dataset.a) && pg && pg.data) { pageAction(a.dataset.a, pg); return; }
     const el = e.target.closest("[data-k]");
     if (!el) return;
     const it = resultIndex[+el.dataset.k];
     if (a && a.dataset.a === "add") { addMenu(a, [trackFromItem(it)]); return; }
+    if (a && a.dataset.a === "unlist") { unlist(pg, it, a); return; }
     activateResult(it);
   });
 
@@ -2015,7 +2535,6 @@
   }, { passive: false });
   // The mouse "back" side button also goes back in the search pages
   $("panel").addEventListener("mouseup", e => { if (e.button === 3 && S.mode === "search" && S.nav.length) { e.preventDefault(); goBack(); } });
-  $("exploreBtn").onclick = openYtm;
 
 
   // ============================================================ Lyrics
@@ -2304,6 +2823,12 @@
       if (performance.now() > S.avHold.until || st.videoMode === S.avHold.want) S.avHold = null;
       else st.videoMode = S.avHold.want;
     }
+    const hold = S.seekHold;
+    if (hold) {
+      const exp = hold.to + (st.playing ? (performance.now() - hold.at) / 1000 : 0);
+      if (st.videoId !== hold.id || performance.now() > hold.until || (st.time > hold.to - 2 && st.time < exp + 2)) S.seekHold = null;
+      else st.time = Math.min(st.dur || exp, exp);                 // still the old time: keep showing where it is going
+    }
     S.st = st; S.stAt = performance.now();
     if (typeof st.vol === "number" && performance.now() - S.volAt > 1500) S.vol = st.vol;
     if (st.hasTrack) S.prev = null;
@@ -2329,12 +2854,25 @@
     if (S.local && it && (!id || id === it.v)) localNext(true);
   }
 
-  function seekFrac(f) {
+  // Jump to a second of the song. Until YouTube reports a time near it (it can take a moment while it loads that
+  // part), states that still carry the old time do not move the bar back: that made it jump around.
+  function seekTo(to) {
     const d = disp();
     if (!d || !d.dur) return;
-    const to = Math.max(0, Math.min(d.dur - 0.5, f * d.dur));
+    to = Math.max(0, Math.min(d.dur - 0.5, to));
     post("cmd:seek|" + to.toFixed(1));
-    if (S.st) { S.st.time = to; S.stAt = performance.now(); }
+    holdBar(to);
+    if (S.prev && d.resumed) S.prev.time = to;
+  }
+  function holdBar(to) {
+    const d = disp();
+    if (!d) return;
+    S.seekHold = { to, id: d.videoId, at: performance.now(), until: performance.now() + 4000 };
+    d.time = to; S.stAt = performance.now();
+  }
+  function seekFrac(f) {
+    const d = disp();
+    if (d && d.dur) seekTo(f * d.dur);
   }
   function onHostCommand(c) {
     if (c.indexOf("seek:") === 0) { seekFrac(+c.slice(5)); return; }
@@ -2363,6 +2901,7 @@
       if (k === "O") { onMenuPick(body); return; }
       if (k === "Z") { onPromptResult(body); return; }
       if (k === "I") return;
+      if (k === "n") { if (shareLink) { post("copy:" + shareLink); toast(t("moreCopied")); } return; }   // no share window in this Windows: the link is copied
       if (k === "N") { toast(body ? t("diagSaved") : t("diagError")); return; }
       if (k === "A") { onHostCommand(body); return; }
       if (k === "E") { onEnded(body); return; }
@@ -2379,7 +2918,7 @@
         case "h": onHealth(d); break;
         case "P": S.prev = d; restoreLocal(); renderMeta(); break;
         case "C": onConfig(d); break;
-        case "M": S.lists = Array.isArray(d) ? d : []; restoreLocal(); if (S.mode === "queue") renderQueuePanel(); break;
+        case "M": S.lists = cleanLists(d); restoreLocal(); if (S.mode === "queue") renderQueuePanel(); break;
         case "L": if (d.videoId === S.lyrics.id) { S.lyrics.loading = false; S.lyrics.data = d; if (S.mode === "lyrics") renderLyrics(); } break;
         case "Q": S.queue.items = d; if (S.mode === "queue" && !S.local) renderQueue(); break;
         case "H": if (d.query === S.search.query && (d.filter || "") === S.search.filter) { S.search.loading = false; S.search.data = d; if (S.mode === "search") renderSearch(); } break;
@@ -2387,6 +2926,7 @@
           const k = d.kind || "playlists";
           S.library.loading[k] = !!d.partial;   // big libraries arrive in parts
           d.at = Date.now();
+          if (k === "liked") { d.items = (d.items || []).filter(x => !unliked.has(x.v)); if (!d.partial) unliked.clear(); }
           S.library.data[k] = d;
           if (S.mode === "search" && !S.search.data && !S.nav.length) renderSearch();
           break;
@@ -2431,9 +2971,7 @@
   function seekBy(d) {
     const st = S.st;
     if (!st || !st.hasTrack) return;
-    const to = Math.max(0, Math.min((st.dur || 1e9) - 1, currentTime() + d));
-    post("cmd:seek|" + to.toFixed(1));
-    st.time = to; S.stAt = performance.now();
+    seekTo(Math.max(0, Math.min((st.dur || 1e9) - 1, currentTime() + d)));
   }
   function setVol(v, showToast) {
     v = Math.max(0, Math.min(100, Math.round(v)));   // 1 % steps, no wrap-around
@@ -2509,6 +3047,10 @@
   $("repeatBtn").onclick = cycleRepeat;
   $("likeBtn").onclick = toggleLike;
   $("dislikeBtn").onclick = toggleDislike;
+  $("shareBtn").onclick = () => {
+    const d = disp();
+    if (d && d.videoId) shareItem(d.title, d.artist, "watch?v=" + encodeURIComponent(d.videoId));
+  };
   $("addBtn").onclick = e => addMenu(e.currentTarget, [trackFromState(disp())]);
   $("muteBtn").onclick = toggleMute;
   $("avBtn").onclick = toggleAv;
@@ -2545,21 +3087,33 @@
   });
   document.querySelectorAll(".tb[data-mode]").forEach(b => { b.onclick = () => setMode(b.dataset.mode); });
 
+  // Progress bars (main and mini window, full screen). The mouse is handled here and not by the slider itself, which
+  // leaves room for its round handle and so landed a few pixels away from the pointer (several % on a short bar).
+  // While the bar is pressed the song's progress does not move it; on release it jumps once, to where it was let go.
+  const seekBar = (el, flag, onMove) => {
+    let frac = 0;
+    const at = e => {
+      const r = el.getBoundingClientRect();
+      frac = r.width ? Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) : 0;
+      el.value = Math.round(frac * 1000); setFill(el); onMove(frac);
+    };
+    const drop = () => { S[flag] = false; };
+    el.addEventListener("mousedown", e => e.preventDefault());        // no dragging by the slider itself
+    el.addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); S[flag] = true; el.setPointerCapture(e.pointerId); at(e); });
+    el.addEventListener("pointermove", e => { if (S[flag]) at(e); });
+    el.addEventListener("pointerup", e => { if (!S[flag]) return; at(e); drop(); seekFrac(frac); });
+    el.addEventListener("pointercancel", drop);
+    el.addEventListener("lostpointercapture", drop);
+    el.addEventListener("change", () => { drop(); seekFrac(+el.value / 1000); });   // keyboard
+  };
   const seek = $("seek");
-  seek.addEventListener("input", () => {
-    S.seeking = true; setFill(seek);
+  seekBar(seek, "seeking", f => {
     const d = disp();
-    if (d && d.dur) $("cur").textContent = fmt(seek.value / 1000 * d.dur);
+    if (d && d.dur) $("cur").textContent = fmt(f * d.dur);
   });
-  seek.addEventListener("change", () => {
+  seekBar($("fsSeek"), "fsSeeking", f => {
     const d = disp();
-    if (d && d.dur) {
-      const to = seek.value / 1000 * d.dur;
-      post("cmd:seek|" + to.toFixed(1));
-      d.time = to; S.stAt = performance.now();
-      if (S.prev && d.resumed) S.prev.time = to;
-    }
-    S.seeking = false;
+    if (d && d.dur) $("fsCur").textContent = fmt(f * d.dur);
   });
 
   const vol = $("vol");

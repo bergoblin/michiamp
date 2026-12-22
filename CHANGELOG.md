@@ -2,6 +2,38 @@
 
 All notable changes to Michiamp are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.4] - 2026-12-21
+
+### Added
+- New full screen effect, Stargazing cat: Michiamp's cat sits on a hill with its orange headphones and looks at the night sky while it listens. A giant ringed planet rises close behind the mountains and its rings turn very slowly; a small blue planet and a black hole hang far away; the gravity of the black hole bends the light of the gas that turns around it, and it flashes on strong bass. The moon goes from new to full and back to new over each song, and the cat and the pines get brighter or darker with it. Faint shooting stars cross the far sky on the beat, in a direction of its own for each song, a comet drifts slowly by now and then from either side, the treble makes the stars twinkle and fireflies float over the grass among the pines (one of them giant), which sway in a light wind and rarely let go of a few leaves. Now and then a satellite crosses the sky and, very rarely, a whole train of them. The cat is animated by hand, picture by picture, and does what it likes: it looks at the sky, ahead, at you or over its shoulder, blinks, closes its eyes to get into the song, licks a paw, scratches, kneads the ground and sometimes lies down to listen, with little notes rising above it while the music plays. After a minute without music it falls asleep, and it wakes up with a yawn when the music comes back.
+- Share button (also in the ⋮ menu and on playlist pages): it opens the share window of Windows, with your apps and copying the link.
+- Your playlists: drag the songs to change their order, on the page of the playlist and in Queue → Playlists (local lists too). On its page, each song also has an icon to take it out.
+- Liked songs (Library, or the page of that playlist): an icon on each song removes its like, with Undo for a few seconds.
+- Your playlists can be renamed and deleted (it asks first) from the list of playlists and from their own page, without opening the editor.
+- New logo and app icon, with the same cat and headphones, also in the installer.
+
+### Changed
+- Player bar: like, save to playlist and share are now together; video and volume stay on the right.
+- The audio data for the visualizers comes more often in full screen (50 times per second instead of 30), so effects react faster to the music.
+- Full screen: on narrow screens the song in the control bar hides instead of being cut off.
+- The mini player opens where the window is, instead of always in the bottom right corner; from there you move it wherever you like.
+- Playlist, album and artist pages no longer have buttons to shuffle or save the page: both are already in the player.
+
+### Fixed
+- Progress bar (main window, mini player and full screen): moving it to another part of the song could do nothing, jump back for a moment or land somewhere else. The bar now holds where you let it go until YouTube Music gets there, and Michiamp checks that the jump really happened. A click now lands exactly where the pointer is (on a short bar it could be several % away), pressing previous right after moving the bar no longer leaves it halfway, and position and length come from YouTube's player instead of the media element, which can keep counting from the song before.
+- Play on a playlist page (Liked music, your playlists, any playlist) could start a radio of similar songs instead of the playlist itself. Play now plays the playlist in its order, and albums play from their own play button.
+- Help: the list of keyboard shortcuts was shown as one long row instead of a list (since 0.9.3).
+
+### Security and data
+- Local playlists: if their file gets damaged, Michiamp goes back to the previous version instead of starting empty, and keeps the damaged file aside. If only one list is wrong, the others are kept.
+- Sign-in window: links that open another window only stay in it when they are from Google (the rest go to your browser), and an address bar always shows the site you are on.
+- Messages from the YouTube Music page are no longer accepted by default (only the one about leaving the page).
+- Builds use an exact version of WebView2, so the same code always gives the same app.
+
+### Removed
+- The Black hole and Gravity assist effects: the black hole, drawn anew, now hangs in the sky of the Stargazing cat. If one of them was your effect, you will see the cat.
+- The YouTube Music button next to the search box (YouTube Music can still be opened from Settings, for the audio quality).
+
 ## [0.9.3] - 2026-12-13
 
 ### Added

@@ -2,7 +2,9 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- The Windows version in the target gives access to its share window; the app still runs on Windows 10 1809 or later -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -10,7 +12,7 @@
     <RootNamespace>Michiamp</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.9.3</Version>
+    <Version>0.9.4</Version>
     <Product>Michiamp</Product>
     <Company>Bergoblin</Company>
     <!-- Fast startup -->
@@ -20,7 +22,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
+    <!-- Exact version, so the same code always builds the same app; update it on purpose and test -->
+    <PackageReference Include="Microsoft.Web.WebView2" Version="[1.0.4402.50]" />
   </ItemGroup>
 
   <ItemGroup>

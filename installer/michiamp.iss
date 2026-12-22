@@ -35,6 +35,9 @@ MinVersion=10.0.17763
 ; GPL-3.0 does not require accepting it to use the program: shown as information only (Next), not as an agreement
 InfoBeforeFile=..\LICENSE
 SetupIconFile=..\src\Assets\app.ico
+; Pictures of the wizard, one per screen scale
+WizardImageFile=wizard-164.bmp,wizard-328.bmp
+WizardSmallImageFile=wizard-small-55.bmp,wizard-small-83.bmp,wizard-small-110.bmp,wizard-small-138.bmp
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 OutputBaseFilename={#AppName}-{#AppVersion}-setup

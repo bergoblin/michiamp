@@ -45,9 +45,11 @@
   <symbol id="i-pc" viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v8h14V7zM1 18h22v1.5a.5.5 0 0 1-.5.5h-21a.5.5 0 0 1-.5-.5z"/></symbol>
   <symbol id="i-library" viewBox="0 0 24 24"><path d="M20 2H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-2 5h-3v5.5a2.5 2.5 0 1 1-2.5-2.5c.57 0 1.08.19 1.5.51V5h4zM4 6H2v14a2 2 0 0 0 2 2h14v-2H4z"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M5 18h14v2H5zm7-14 6 6h-4v6h-4v-6H6z"/></symbol>
-  <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M13.5 4.5v4.3C6.8 9.3 3 13 2.3 19.7c2.6-3.5 6-4.9 11.2-4.9v4.5L22 11.9z"/></symbol>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M14 3h7v7h-2V6.4l-9.3 9.3-1.4-1.4L17.6 5H14zM5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></symbol>
 </svg>
 
+<div id="undo" role="status" hidden><span id="undoText"></span><button id="undoBtn" data-i18n="undo"></button></div>
 <header id="bar">
   <div id="menubar" hidden>
     <button class="mb" data-menu="file" data-i18n="mFile"></button>
@@ -89,9 +91,10 @@
         <button class="cb sm" id="likeBtn" data-i18n-title="like"><svg><use id="likeUse" href="#i-like-o"/></svg></button>
         <button class="cb sm" id="dislikeBtn" data-i18n-title="dislike"><svg><use id="dislikeUse" href="#i-dislike-o"/></svg></button>
       </span>
+      <button class="cb sm" id="addBtn" data-i18n-title="plSave"><svg><use href="#i-add"/></svg></button>
+      <button class="cb sm" id="shareBtn" data-i18n-title="share" hidden><svg><use href="#i-share"/></svg></button>
       <span class="grow"></span>
       <button class="cb sm" id="avBtn" data-i18n-title="videoToggle" hidden><svg><use href="#i-video"/></svg></button>
-      <button class="cb sm" id="addBtn" data-i18n-title="plSave"><svg><use href="#i-add"/></svg></button>
       <span id="volWrap">
         <button class="cb sm" id="muteBtn" data-i18n-title="mute"><svg><use id="volUse" href="#i-vol"/></svg></button>
         <input id="vol" type="range" min="0" max="100" value="100" step="1">
@@ -133,9 +136,6 @@
         <svg><use href="#i-search"/></svg>
         <input id="searchInput" type="search" spellcheck="false">
       </form>
-      <button type="button" class="ytmBtn" id="exploreBtn" data-i18n-title="exploreHint">
-        <svg><use href="#i-open"/></svg><span>YouTube Music</span>
-      </button>
     </div>
     <div id="chips" class="chips" hidden></div>
     <div id="searchResults"></div>
@@ -265,7 +265,7 @@
   <!-- Help -->
   <section id="helpPanel" class="pane" hidden>
     <h4 id="helpTitle"></h4>
-    <div id="helpKeys"><div id="keysTable" class="keys"></div></div>
+    <div id="helpKeys"><div id="keysTable" class="keysList"></div></div>
     <div id="faqList" hidden></div>
     <div class="about" id="helpAbout" hidden>
       <div class="stamp">
@@ -339,6 +339,7 @@
 <script src="lang/ja.js"></script>
 <script src="lang/zh.js"></script>
 <script src="lang/ko.js"></script>
+<script src="bh-gl.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -19,6 +19,7 @@ part of Windows and is not distributed with Michiamp).
 
 ## .NET
 Michiamp is built on .NET (MIT License) - https://github.com/dotnet/runtime
+The share window of Windows is reached through C#/WinRT (MIT License) - https://github.com/microsoft/CsWinRT
 
 ## Trademarks
 YouTube and YouTube Music are trademarks of Google LLC. Michiamp is an independent, unofficial project and

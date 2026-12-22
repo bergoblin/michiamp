@@ -44,14 +44,16 @@ YouTube Music account (Premium works too: no ads).
 - **Snapping**: the window sticks to screen edges and corners, at any size; the window never gets so narrow that controls disappear, and while resizing it sticks to that minimum width and to the ideal height of each panel. It keeps the same size when moved between monitors with different scaling.
 - **Search** with filters (songs, videos, albums, artists, playlists) and album/artist/playlist pages inside the app.
 - **Library**: with an empty search box, your YouTube Music playlists, liked songs, albums and artists, plus your own uploads (songs, albums, artists) with a quick filter.
-- **Queue** and **playlists of your YouTube Music account**: save songs with the + button, and a Winamp-style editor to move, remove, rename, change privacy or delete. Signed out,
+- **Queue** and **playlists of your YouTube Music account**: save songs with the + button, and a Winamp-style editor to change the order (drag the songs), remove, rename, change privacy or delete. Signed out,
   local lists saved on your PC, which you can upload to your account later.
+- **Share** a song or a playlist with the share window of Windows (your apps, nearby devices, copy the link).
 - **Lyrics** from YouTube Music.
 - **10-band equalizer** with presets, your own presets (load / save / delete) and **AUTO** (an equalizer saved per song,
   album or artist), plus **L/R balance**.
 - **Visualizer** over the artwork (click to switch bars / thin lines / wave / off) with Winamp-style falling peaks.
-- **Full screen visualizer** with 12 effects: bars, thin lines, oscilloscope, mirror, circle, landscape,
-  pulses, LED equalizer, black hole, gravity assist, particle flow and interstellar.
+- **Full screen visualizer** with 11 effects: bars, thin lines, oscilloscope, mirror, circle, landscape,
+  pulses, LED equalizer, stargazing cat
+  (Michiamp's cat listens to the night sky: a giant ringed planet, a black hole that bends the light around it, the moon changing over the song, shooting stars on the beat; without music it falls asleep), particle flow and interstellar.
 - **Video**: thumbnail over the artwork, full screen with controls and **captions (CC)** when the video has them.
 - **Full screen controls** like YouTube Music's: seek bar, stop, the song with like / dislike, a ⋮ menu (song radio,
   save to playlist, liked songs, album, artist, lyrics, share, video quality), repeat and shuffle keys, volume (slider, mouse wheel or ↑ ↓) with an on-screen percentage.
@@ -61,12 +63,11 @@ YouTube Music account (Premium works too: no ads).
 - **10 languages**: English, Spanish, Portuguese, French, German, Italian, Russian, Japanese, Chinese and Korean.
 
 <p align="center">
-  <img src="docs/screenshots/fullscreen-blackhole.jpg" width="49%" alt="Black hole visualizer">
-  <img src="docs/screenshots/fullscreen-led.jpg" width="49%" alt="LED equalizer visualizer">
+  <img src="docs/screenshots/fullscreen-stargaze.jpg" width="98%" alt="Stargazing cat visualizer">
 </p>
 <p align="center">
+  <img src="docs/screenshots/fullscreen-led.jpg" width="49%" alt="LED equalizer visualizer">
   <img src="docs/screenshots/fullscreen-scope.jpg" width="49%" alt="Oscilloscope visualizer">
-  <img src="docs/screenshots/fullscreen-radial.jpg" width="49%" alt="Circle visualizer">
 </p>
 
 <p align="center">
