@@ -139,7 +139,9 @@ See [`src/web/themes`](src/web/themes) for more elaborate examples.
 **Do I need YouTube Music Premium?** No. Without Premium, YouTube Music shows its usual ads. Michiamp does not block ads.
 
 **Where is my data?** Settings, local lists and themes are in `%APPDATA%\Michiamp`; the YouTube Music session and
-cache are in `%LOCALAPPDATA%\Michiamp`. Nothing is sent anywhere except to YouTube Music itself.
+cache are in `%LOCALAPPDATA%\Michiamp`. The developer receives nothing: Michiamp only talks to YouTube Music (Google), and
+Microsoft Edge WebView2, a part of Windows, may send data to Microsoft according to your Windows settings. See the
+[privacy policy](PRIVACY.md).
 
 **Where are my playlists saved?** When you are signed in, in your YouTube Music account (the same playlists you see
 on YouTube Music). Signed out, Michiamp uses local lists that only live on your PC (`playlists.json`); Queue (P) →
