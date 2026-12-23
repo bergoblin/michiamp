@@ -48,18 +48,19 @@ YouTube Music account (Premium works too: no ads).
   local lists saved on your PC, which you can upload to your account later.
 - **Share** a song or a playlist with the share window of Windows (your apps, nearby devices, copy the link).
 - **Lyrics** from YouTube Music.
-- **10-band equalizer** with presets, your own presets (load / save / delete) and **AUTO** (an equalizer saved per song,
+- **Updates in one click:** it tells you when there is a new version, and you decide when to install it. Every update is signed.
+- **10-band equalizer** with presets, your own presets (load / save / delete) and **AUTO** (remembers the equalizer of each song,
   album or artist), plus **L/R balance**.
 - **Visualizer** over the artwork (click to switch bars / thin lines / wave / off) with Winamp-style falling peaks.
 - **Full screen visualizer** with 11 effects: bars, thin lines, oscilloscope, mirror, circle, landscape,
   pulses, LED equalizer, stargazing cat
-  (Michiamp's cat listens to the night sky: a giant ringed planet, a black hole that bends the light around it, the moon changing over the song, shooting stars on the beat; without music it falls asleep), particle flow and interstellar.
+  (Michiamp's cat listens to the night sky: a giant ringed planet, a black hole that bends the light around it, the real moon with the phase of tonight, shooting stars on the beat; without music it falls asleep), particle flow and interstellar.
 - **Video**: thumbnail over the artwork, full screen with controls and **captions (CC)** when the video has them.
 - **Full screen controls** like YouTube Music's: seek bar, stop, the song with like / dislike, a ⋮ menu (song radio,
   save to playlist, liked songs, album, artist, lyrics, share, video quality), repeat and shuffle keys, volume (slider, mouse wheel or ↑ ↓) with an on-screen percentage.
-- **11 themes** (Default, Classic Amp, Modern Amp, Inferno, Hazard Suit, Circuit, Retro 98, Blue Sky, Glass,
+- **13 themes** (Default, Michiamp, Voxel, Classic Amp, Modern Amp, Inferno, Hazard Suit, Circuit, Retro 98, Blue Sky, Glass,
   Nord, Synthwave) + light/dark/system mode, and you can **create your own** with a simple CSS file.
-- **Global media keys**, start with Windows, interface sizes from 100 % to 200 %.
+- **Global shortcuts** you can choose, media keys, start with Windows, interface sizes from 100 % to 200 %.
 - **10 languages**: English, Spanish, Portuguese, French, German, Italian, Russian, Japanese, Chinese and Korean.
 
 <p align="center">
@@ -97,7 +98,8 @@ YouTube Music account (Premium works too: no ads).
 **Requirements:** Windows 10 or 11 (64-bit). Michiamp uses the Microsoft Edge WebView2 Runtime, which is already
 part of Windows 11. You do not need to install .NET.
 
-**Uninstall:** Windows Settings → Apps → Michiamp → Uninstall.
+**Uninstall:** Windows Settings → Apps → Michiamp → Uninstall. A window lets you choose what to
+remove: the app only (your data is kept for next time), or also its sign-in, settings or local lists.
 
 > Windows may show a *"Windows protected your PC"* (SmartScreen) message because the app is new and not yet
 > code-signed. Click **More info → Run anyway**. You can check the download against the SHA-256 published with each release.
@@ -153,17 +155,19 @@ to a new [issue](https://github.com/bergoblin/michiamp/issues). It contains no p
 
 ## Building from source
 
-Requirements: Windows 10/11 and the [.NET 8 SDK](https://dotnet.microsoft.com/download).
+Requirements: Windows 10/11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 
 - **Install from source:** double-click `install.cmd` (builds and installs for the current user).
 - **Release files:** double-click `build-release.cmd`. It produces in `dist\` the installer
   `Michiamp-<version>-setup.exe` (requires [Inno Setup](https://jrsoftware.org/isinfo.php):
   `winget install JRSoftware.InnoSetup`) and the portable `Michiamp-<version>-win-x64.zip`
   (self-contained, single-file exe), each with a `.sha256` file.
+- **Microsoft Store package:** double-click `build-store.cmd`. It produces `dist\Michiamp-<version>-store.msix` and
+  `Michiamp-<version>-store-test.zip`, to try it on a PC with Developer Mode.
 
 ### How it works
 
-- **C# / .NET 8 (WinForms) + WebView2.** `src/MainForm.cs` handles the window, tray, mini player, snapping,
+- **C# / .NET 10 (WinForms) + WebView2.** `src/MainForm.cs` handles the window, tray, mini player, snapping,
   full screen, global media keys and settings.
 - **Interface:** `src/web/index.html`, `style.css` and `app.js` (HTML/CSS/JavaScript, Web Audio visualizers).
 - **Bridge:** `src/web/bridge.js` is injected into music.youtube.com, which runs hidden in its own WebView2. It reads

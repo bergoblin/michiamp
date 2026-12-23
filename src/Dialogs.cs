@@ -122,9 +122,13 @@ namespace Michiamp
             ForeColor = fg;
 
             int y = 16;
-            var lbl = new Label { Text = text, AutoSize = false, Left = 16, Top = y, Width = 348, Height = 44, ForeColor = fg };
+            text = text.Replace('\u2028', '\n');
+            int h;   // as tall as the text needs, measured at 100 % (the form is scaled afterwards)
+            using (var f = new Font("Segoe UI", 10f * 96f / 72f, GraphicsUnit.Pixel))
+                h = Math.Max(44, TextRenderer.MeasureText(text, f, new Size(340, 0), TextFormatFlags.WordBreak).Height + 6);
+            var lbl = new Label { Text = text, AutoSize = false, Left = 16, Top = y, Width = 348, Height = h, ForeColor = fg };
             Controls.Add(lbl);
-            y += 48;
+            y += h + 4;
             if (withInput)
             {
                 _box = new TextBox { Left = 16, Top = y, Width = 348, Text = def ?? "", BackColor = field, ForeColor = fg, BorderStyle = BorderStyle.FixedSingle, MaxLength = 80 };

@@ -10,6 +10,8 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 17.3 18.2 21l-1.6-7L22 9.2l-7.2-.6L12 2 9.2 8.6 2 9.2 7.5 14l-1.7 7z"/></symbol>
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6h2v12H6zM9.5 12l8.5 6V6z"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
@@ -32,6 +34,7 @@
   <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm11.5-1.3v2.1a2.5 2.5 0 0 1 0 4.4v2.1a4.5 4.5 0 0 0 0-8.6z"/></symbol>
   <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zm12.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></symbol>
   <symbol id="i-video" viewBox="0 0 24 24"><path d="M4 6h11a1 1 0 0 1 1 1v3.5l4-3v9l-4-3V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4z"/></symbol>
   <symbol id="i-add" viewBox="0 0 24 24"><path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm13 0v-3h2v3h3v2h-3v3h-2v-3h-3v-2z"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18.3 7.1 16.9 5.7 12 10.6 7.1 5.7 5.7 7.1l4.9 4.9-4.9 4.9 1.4 1.4 4.9-4.9 4.9 4.9 1.4-1.4-4.9-4.9z"/></symbol>
@@ -67,7 +70,7 @@
     <div id="top">
       <div id="meta">
         <div id="titleBox" class="lcd"><span id="title">Michiamp</span><span id="toast" hidden></span></div>
-        <div id="sub" class="ell"><span id="subText"></span><button id="loginBtn" class="link" data-i18n="login" hidden></button></div>
+        <div id="sub" class="ell"><span id="subText"></span><button id="loginBtn" class="link" data-i18n="login" hidden></button><span id="upd" role="status" hidden></span></div>
       </div>
       <nav id="tools">
         <button class="tb" data-mode="search" data-i18n-title="search"><svg><use href="#i-search"/></svg></button>
@@ -83,7 +86,7 @@
       <button class="cb play" id="playBtn" data-i18n-title="playPause"><svg><use id="playUse" href="#i-play"/></svg></button>
       <button class="cb sm" id="stopBtn" data-i18n-title="stopT"><svg><use href="#i-stop"/></svg></button>
       <button class="cb" id="nextBtn" data-i18n-title="next"><svg><use href="#i-next"/></svg></button>
-      <span class="keys" id="modeKeys">
+      <span class="keys">
         <button class="key" id="shuffleBtn" data-i18n-title="shuffle"><i class="led"></i><svg><use href="#i-shuffle"/></svg></button>
         <button class="key" id="repeatBtn" data-i18n-title="repeatOff"><i class="led"></i><svg><use href="#i-repeat"/></svg><b class="one">1</b></button>
       </span>
@@ -120,7 +123,7 @@
     </div>
     <div id="queueView">
       <div class="paneHead"><span id="queueInfo"></span><input id="queueFilter" class="libFilter" type="search" spellcheck="false" autocomplete="off" hidden>
-        <span><button class="link" id="queueSave" data-i18n="saveQueue"></button><button class="link" id="queueRefresh" data-i18n="refresh"></button></span>
+        <span class="headBtns"><button class="cb sm" id="queueSave" data-i18n-title="saveQueue"><svg><use href="#i-add"/></svg></button><button class="cb sm" id="queueRefresh" data-i18n-title="refresh"><svg><use href="#i-refresh"/></svg></button></span>
       </div>
       <ol id="queueList" class="list"></ol>
       <div id="queueEmpty" class="state" data-i18n="queueEmpty" hidden></div>
@@ -153,9 +156,8 @@
       <span class="keys eqKeys">
         <button class="key wide" id="eqOn" data-i18n-title="eqOnT"><i class="led"></i><span>ON</span></button>
         <button class="key wide" id="eqAuto" data-i18n-title="eqAutoT"><i class="led"></i><span>AUTO</span></button>
+        <button class="key wide" id="eqMem"><i class="led"></i><span>MEM</span></button>
       </span>
-      <select id="eqPreset"></select>
-      <span id="eqTag" class="eqTag" hidden></span>
       <span class="grow"></span>
       <button class="btn ghost" id="eqPresets"><span data-i18n="eqPresets"></span> ▾</button>
     </div>
@@ -242,6 +244,21 @@
     <label class="row"><span class="lt"><span data-i18n="minimizeToTray"></span><small class="desc" data-i18n="d_minimizeToTray"></small></span><input type="checkbox" class="sw" data-set="minimizeToTray"></label>
     <label class="row"><span class="lt"><span data-i18n="alwaysOnTop"></span><small class="desc" data-i18n="d_alwaysOnTop"></small></span><input type="checkbox" class="sw" data-set="alwaysOnTop"></label>
 
+    <div id="updSet" hidden>
+      <h4 data-i18n="secUpdates"></h4>
+      <div class="row"><span class="lt"><span data-i18n="updates"></span><small class="desc" data-i18n="d_updates"></small></span>
+        <select data-sel="updates">
+          <option value="daily" data-i18n="updDaily"></option>
+          <option value="weekly" data-i18n="updWeekly"></option>
+          <option value="monthly" data-i18n="updMonthly"></option>
+          <option value="never" data-i18n="updNever"></option>
+        </select>
+      </div>
+      <div class="row"><span class="lt"><span id="updNow"></span><small class="desc"><span id="updState"></span> <button class="link" id="updNotes" data-i18n="updNews"></button></small></span>
+        <button class="btn ghost" id="updBtn"></button>
+      </div>
+    </div>
+
     <h4 data-i18n="secTrouble"></h4>
     <div class="row"><span class="lt"><span data-i18n="reloadYtm"></span><small class="desc" data-i18n="d_reload"></small><small class="desc health" id="ytmHealth" hidden></small></span>
       <button class="btn ghost" id="reloadBtn" data-i18n="reloadBtn"></button>
@@ -255,6 +272,7 @@
         <button class="link first" data-open-help="keys" data-i18n="shortcuts"></button>
         <button class="link" data-open-help="faq" data-i18n="faq"></button>
         <button class="link" data-open-help="about" data-i18n="about"></button>
+        <button class="link" id="tourBtn" data-i18n="tourOpen"></button>
       </span>
       <span>
         <button class="link" id="quitBtn" data-i18n="quit"></button>
@@ -265,7 +283,12 @@
   <!-- Help -->
   <section id="helpPanel" class="pane" hidden>
     <h4 id="helpTitle"></h4>
-    <div id="helpKeys"><div id="keysTable" class="keysList"></div></div>
+    <div id="helpKeys">
+      <label class="row"><span class="lt"><span data-i18n="secHotkeys"></span><small class="desc" data-i18n="d_hotkeys"></small></span><input type="checkbox" class="sw" data-set="hotkeys"></label>
+      <div id="hotkeys" hidden></div>
+      <h4 data-i18n="keysInApp"></h4>
+      <div id="keysTable" class="keysList"></div>
+    </div>
     <div id="faqList" hidden></div>
     <div class="about" id="helpAbout" hidden>
       <div class="stamp">
@@ -286,6 +309,21 @@
     </div>
   </section>
 </main>
+
+<!-- Guided tour -->
+<div id="tour" hidden>
+  <div id="tourDim"></div>
+  <div id="tourRing" class="tuRing"></div>
+  <div id="tourRing2" class="tuRing"></div>
+  <div id="tourPane">
+    <div id="tourCard"></div>
+    <div id="tourFoot">
+      <button class="link" id="tourSkip"></button>
+      <span id="tourDots"></span>
+      <span class="tuNav"><button class="btn ghost" id="tourBack"></button><button class="btn" id="tourNext"></button></span>
+    </div>
+  </div>
+</div>
 
 <!-- Full screen visualizer (songs without video) -->
 <div id="fsViz" hidden>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
@@ -23,7 +24,7 @@ namespace Michiamp
     ///            over the artwork or full screen.
     /// Messages: shell -> C# -> ytm (commands) and ytm -> C# -> shell (state, queue, search...).
     /// </summary>
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         private const string ShellHost = "michiamp.local";
         private const string ThemesHost = "themes.michiamp.local";
@@ -35,7 +36,7 @@ namespace Michiamp
         private static readonly string[] Modes = { "compact", "lyrics", "queue", "search", "eq", "settings", "help" };
 
         private readonly Settings _s;
-        private readonly WebView2 _shell;
+        private WebView2 _shell;
         private readonly Panel _ytmHost;
         private CoreWebView2Controller _ytmCtl;
         private CoreWebView2Environment _env;
@@ -100,12 +101,13 @@ namespace Michiamp
         private const int MagnetDip = 28;    // resize magnet distance (to the minimum width and to the ideal height)
         private bool _idealApplied;
 
-        public MainForm(bool startHidden)
+        public MainForm(bool startHidden, string[] args)
         {
             _startHidden = startHidden;
             _s = Settings.Load();
+            InitUpdates(args);
             Settings.EnsureThemesFolder();
-            try { if (_s.Resume && File.Exists(Settings.LastStatePath)) _prevStateJson = File.ReadAllText(Settings.LastStatePath); } catch { }
+            try { if ((_s.Resume || _afterUpdate) && File.Exists(Settings.LastStatePath)) _prevStateJson = File.ReadAllText(Settings.LastStatePath); } catch { }
 
             Text = "Michiamp";
             Icon = LoadIcon(Size.Empty);
@@ -113,13 +115,10 @@ namespace Michiamp
             StartPosition = FormStartPosition.Manual;
             TopMost = _s.AlwaysOnTop;
 
-            _shell = new WebView2();
-            _shell.Dock = DockStyle.Fill;
-            _shell.ZoomFactor = _s.Zoom;
+            CreateShell();
             _ytmHost = new Panel();
             _ytmHost.BackColor = Color.Black;
             _ytmHost.Resize += (s, e) => SyncYtmBounds();
-            Controls.Add(_shell);
             Controls.Add(_ytmHost);
             _ytmHost.SendToBack();
             _cover = new Panel();
@@ -167,6 +166,7 @@ namespace Michiamp
             base.OnHandleCreated(e);
             ApplyTitleBarTheme();
             ApplyMediaKeys();
+            ApplyHotkeys();
             if (_initStarted) return;
             _initStarted = true;
             // The starting size was computed with the system DPI. Now that the window exists, use the DPI
@@ -181,12 +181,20 @@ namespace Michiamp
             BeginInvoke(new Action(() => { _ = InitAsync(); }));
         }
 
+        private void CreateShell()
+        {
+            _shell = new WebView2();
+            _shell.Dock = DockStyle.Fill;
+            _shell.ZoomFactor = _s.Zoom;
+            Controls.Add(_shell);
+        }
+
         /// <summary>Creates the shared WebView2 environment and both web views.</summary>
         private async Task InitAsync()
         {
             try
             {
-                string udf = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Michiamp", "WebView2");
+                string udf = Path.Combine(StoreApp.DataFolder(false), "WebView2");
                 var opts = new CoreWebView2EnvironmentOptions();
                 // - autoplay without a user gesture: needed to resume and for the equalizer (Web Audio)
                 // - no throttling: the visualizer and state stay smooth while YouTube Music is hidden
@@ -211,6 +219,8 @@ namespace Michiamp
             }
             catch (Exception ex)
             {
+                if (IsDisposed || _quitting) return;
+                if (_failures.Count > 0) { Recover(RestartWebViews, true); return; }   // recovering from a crash: tries again later
                 MessageBox.Show(
                     "Could not start WebView2 (Microsoft Edge engine).\n" +
                     "Install it from https://go.microsoft.com/fwlink/p/?LinkId=2124703\n\n" + ex.Message,
@@ -233,6 +243,7 @@ namespace Michiamp
             c.SetVirtualHostNameToFolderMapping(ShellHost, Path.Combine(AppContext.BaseDirectory, "web"), CoreWebView2HostResourceAccessKind.Allow);
             try { c.SetVirtualHostNameToFolderMapping(ThemesHost, Settings.ThemesFolder, CoreWebView2HostResourceAccessKind.Allow); } catch { }
             c.WebMessageReceived += OnShellMessage;
+            c.ProcessFailed += OnShellProcessFailed;
             c.NewWindowRequested += (s, e) => { e.Handled = true; OpenExternal(e.Uri); };
             c.NavigationStarting += (s, e) =>
             {
@@ -261,16 +272,18 @@ namespace Michiamp
             c.NewWindowRequested += OnYtmNewWindow;
             c.NavigationStarting += OnYtmNavigationStarting;
             c.ProcessFailed += OnYtmProcessFailed;
-            c.Navigate(StartUrl());
+            c.Navigate(StartUrl(_goOn || _playAfterUpdate));
+            _goOn = _playAfterUpdate = _afterUpdate = false;
         }
 
         /// <summary>If a song was saved, open YouTube Music directly on it (paused, at the same second).</summary>
-        private string StartUrl()
+        private string StartUrl(bool play = false)
         {
-            if (!_s.Resume || string.IsNullOrEmpty(_s.LastVideoId)) return YtmUrl;
+            if ((!_s.Resume && !play && !_afterUpdate) || string.IsNullOrEmpty(_s.LastVideoId)) return YtmUrl;
             string url = YtmUrl + "watch?v=" + Uri.EscapeDataString(_s.LastVideoId);
             if (!string.IsNullOrEmpty(_s.LastList)) url += "&list=" + Uri.EscapeDataString(_s.LastList);
             url += "&mb_resume=" + _s.LastTime.ToString("0.#", CultureInfo.InvariantCulture);
+            if (play) url += "&mb_play=1";
             return url;
         }
 
@@ -296,6 +309,7 @@ namespace Michiamp
                     else if (!string.IsNullOrEmpty(_prevStateJson)) PostShell("P" + _prevStateJson);
                     PostShell(_fullScreen ? "W1" : "W0");
                     PostShell("M" + LoadPlaylists());
+                    SendUpdate();
                     break;
                 case "barh":
                     int v;
@@ -405,6 +419,10 @@ namespace Michiamp
                         }
                     }
                     break;
+                case "hkrec":   // the interface is recording a shortcut: the current ones must reach it as normal keys
+                    _hotkeysPaused = arg == "1";
+                    ApplyHotkeys();
+                    break;
                 case "openThemes":
                     Settings.EnsureThemesFolder();
                     try { Directory.CreateDirectory(Settings.ThemesFolder); Process.Start("explorer.exe", "\"" + Settings.ThemesFolder + "\""); } catch { }
@@ -420,6 +438,9 @@ namespace Michiamp
                     break;
                 case "reset":
                     ResetSettings();
+                    break;
+                case "update":
+                    OnUpdateCommand(arg);
                     break;
                 case "quit":
                     Quit();
@@ -489,6 +510,10 @@ namespace Michiamp
                     return;
                 case 'D':   // playback stalled while the page is "hidden": wake it up
                     if (_ytmCtl != null) { try { _ytmCtl.IsVisible = false; _ytmCtl.IsVisible = true; } catch { } }
+                    return;
+                case '!':   // the audio of the page failed and did not come back
+                    _goOn = true;           // (after the failure the page says it is paused)
+                    Recover(ReloadYtm);
                     return;
                 case 'X':   // diagnostics
                     SaveDiagnostic(m.Substring(1));
@@ -722,8 +747,12 @@ namespace Michiamp
             sb.Append(",\"alwaysOnTop\":").Append(_s.AlwaysOnTop ? "true" : "false");
             sb.Append(",\"resume\":").Append(_s.Resume ? "true" : "false");
             sb.Append(",\"mediaKeys\":").Append(_s.MediaKeys ? "true" : "false");
+            sb.Append(",\"hotkeys\":").Append(_s.Hotkeys ? "true" : "false");
+            sb.Append(",\"hotkeyList\":").Append(JsStr(_s.HotkeyList));
+            sb.Append(",\"hotkeysBusy\":").Append(JsStr(string.Join(",", _hotkeysBusy)));
             sb.Append(",\"minimizeToTray\":").Append(_s.MinimizeToTray ? "true" : "false");
             sb.Append(",\"balance\":").Append(_s.Balance.ToString(CultureInfo.InvariantCulture));
+            sb.Append(",\"updates\":").Append(JsStr(_s.Updates));
             sb.Append(",\"videoQuality\":").Append(JsStr(_s.VideoQuality));
             sb.Append(",\"eq\":").Append(JsStr(_s.Eq));
             sb.Append(",\"zoom\":").Append(_s.Zoom.ToString("0.##", CultureInfo.InvariantCulture));
@@ -783,6 +812,21 @@ namespace Michiamp
                     _s.MediaKeys = v == "1";
                     ApplyMediaKeys();
                     break;
+                case "hotkeys":
+                    _s.Hotkeys = v == "1";
+                    ApplyHotkeys();
+                    break;
+                case "hotkeyList":
+                    if (v == "default") v = Settings.DefaultHotkeyList;
+                    if (Settings.IsValidHotkeys(v)) _s.HotkeyList = v;
+                    _hotkeysPaused = false;
+                    ApplyHotkeys();
+                    break;
+                case "updates":
+                    if (Array.IndexOf(Settings.UpdateTimes, v) < 0) return;
+                    _s.Updates = v;
+                    if (_updater != null && UpdateDue()) CheckUpdates(false);
+                    break;
                 case "videoQuality":
                     if (Array.IndexOf(Settings.Qualities, v) >= 0) { _s.VideoQuality = v; SendYtm("quality|" + v); }
                     break;
@@ -808,10 +852,13 @@ namespace Michiamp
             _s.Theme = d.Theme; _s.Language = d.Language; _s.Skin = d.Skin;
             _s.CloseToTray = d.CloseToTray; _s.MinimizeToTray = d.MinimizeToTray; _s.AlwaysOnTop = d.AlwaysOnTop;
             _s.Resume = d.Resume; _s.MediaKeys = d.MediaKeys;
+            _s.Hotkeys = d.Hotkeys; _s.HotkeyList = d.HotkeyList;
             _s.Balance = d.Balance; _s.VideoQuality = d.VideoQuality; _s.Eq = d.Eq;
+            _s.Updates = d.Updates;
             if (!_fullScreen) TopMost = false;
             ApplyTheme();
             ApplyMediaKeys();
+            ApplyHotkeys();
             UpdateTray();
             SendYtm("eq|" + _s.Eq);
             SendYtm("quality|" + _s.VideoQuality);
@@ -1247,6 +1294,8 @@ namespace Michiamp
 
             if (m.Msg == WM_HOTKEY)
             {
+                int hk = m.WParam.ToInt32() - HkFirst;
+                if (hk >= 0 && hk < _hotkeyActions.Count) { RunHotkey(_hotkeyActions[hk]); return; }
                 switch (m.WParam.ToInt32())
                 {
                     case HkPlay: Command("playPause"); break;
@@ -1514,6 +1563,43 @@ namespace Michiamp
             }
         }
 
+        // ------------------------------------------------------------------ Global shortcuts chosen by the user
+
+        private const int HkFirst = 0xB400;
+        private readonly List<string> _hotkeyActions = new List<string>();   // registered ones; the position gives the id
+        private readonly List<string> _hotkeysBusy = new List<string>();     // the ones another app already has
+        private bool _hotkeysPaused;
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>Registers the shortcuts of the settings, and notes the ones that Windows refuses.</summary>
+        private void ApplyHotkeys()
+        {
+            if (!IsHandleCreated) return;
+            for (int i = 0; i < _hotkeyActions.Count; i++) UnregisterHotKey(Handle, HkFirst + i);
+            _hotkeyActions.Clear();
+            _hotkeysBusy.Clear();
+            if (!_s.Hotkeys || _hotkeysPaused) return;
+            foreach (string item in _s.HotkeyList.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] p = item.Split(':', '-');   // action:modifiers-key
+                uint mods = uint.Parse(p[1], CultureInfo.InvariantCulture), vk = uint.Parse(p[2], CultureInfo.InvariantCulture);
+                if (mods == 0 || mods > 15 || vk == 0 || vk > 255) continue;
+                if (!p[0].StartsWith("vol", StringComparison.Ordinal)) mods |= 0x4000;   // MOD_NOREPEAT: only the volume repeats while held
+                if (RegisterHotKey(Handle, HkFirst + _hotkeyActions.Count, mods, vk)) _hotkeyActions.Add(p[0]);
+                else _hotkeysBusy.Add(p[0]);
+            }
+        }
+
+        private void RunHotkey(string action)
+        {
+            if (action != "show") { Command(action); return; }
+            // In front: hides. Behind other windows, minimized or in the tray: comes to the front
+            if (Visible && WindowState != FormWindowState.Minimized && GetForegroundWindow() == Handle) HideToTray();
+            else ShowFromTray();
+        }
+
         // ------------------------------------------------------------------ YouTube Music: navigation
 
         /// <summary>True for the hosts allowed inside the app (YouTube Music and Google sign-in).</summary>
@@ -1553,11 +1639,88 @@ namespace Michiamp
 
         private void OnYtmProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
         {
-            // If the YouTube Music page crashes, reload it on the last song.
-            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) Recover(RestartWebViews, true);
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) Recover(ReloadYtm);
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
             {
-                try { Ytm.Navigate(StartUrl()); } catch { }
+                // Told every few seconds while the page does not answer. Once can be a busy moment; twice in a row, it is stuck
+                bool again = (DateTime.UtcNow - _stuckAt).TotalSeconds < 45;
+                _stuckAt = again ? DateTime.MinValue : DateTime.UtcNow;
+                if (again) Recover(ReloadYtm);
             }
+        }
+
+        private void OnShellProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited) Recover(RestartWebViews, true);
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) Recover(ReloadShell);
+        }
+
+        // ---- Recovery when a part of WebView2 closes unexpectedly
+        private readonly List<DateTime> _failures = new List<DateTime>();
+        private DateTime _stuckAt;
+        private bool _restarting;
+        private bool _goOn;                 // music was playing when everything closed: it goes on afterwards
+
+        /// <summary>Runs a repair out of the event that told the failure. Soon the first times; if it keeps failing, once every 30 s.</summary>
+        private async void Recover(Action repair, bool all = false)
+        {
+            if (_quitting || IsDisposed) return;
+            if (_restarting) return;            // everything is about to start again: it covers the rest
+            if (all) _restarting = true;        // (both web views tell the same failure)
+            DateTime now = DateTime.UtcNow;
+            _failures.RemoveAll(t => (now - t).TotalMinutes > 2);
+            _failures.Add(now);
+            await Task.Delay(_failures.Count <= 4 ? 300 : 30000);
+            if (_quitting || IsDisposed || (_restarting && !all)) return;
+            _restarting = false;
+            try { repair(); } catch { }
+        }
+
+        /// <summary>YouTube Music again, on the last song and second; it goes on playing if it was.</summary>
+        private void ReloadYtm()
+        {
+            if (Ytm == null) return;
+            Ytm.Navigate(StartUrl(_playing || _goOn));
+            _goOn = false;
+        }
+
+        private void ReloadShell()
+        {
+            ResetShellState();
+            _shell.CoreWebView2.Navigate("https://" + ShellHost + "/index.html");
+        }
+
+        /// <summary>The interface starts as the bar only, so the window goes back to that too.</summary>
+        private void ResetShellState()
+        {
+            if (_fullScreen) SetFullScreen(false, _fsKind);
+            if (_mini) SetMini(false);
+            _shellReady = false;
+            _pip = false;
+            _hotkeysPaused = false;
+            ApplyHotkeys();
+            SetMode("compact");
+        }
+
+        /// <summary>The whole WebView2 closed: both web views are made again.</summary>
+        private void RestartWebViews()
+        {
+            if (_loginForm != null) _loginForm.Close();
+            if (_playing) _goOn = true;
+            CoreWebView2Controller old = _ytmCtl;
+            _ytmCtl = null;
+            _env = null;
+            ResetShellState();
+            WebView2 oldShell = _shell;
+            CreateShell();
+            Controls.Remove(oldShell);
+            try { oldShell.Dispose(); } catch { }
+            try { if (old != null) old.Close(); } catch { }
+            _ = _shell.Handle;                  // also when the window is in the tray
+            ApplyThemeColors();
+            _ytmHost.SendToBack();
+            _ = InitAsync();
         }
 
         /// <summary>Opens a link in the default browser.</summary>
@@ -1593,7 +1756,7 @@ namespace Michiamp
             // Must match --bg in web/style.css to avoid a flash on startup.
             Color bg = _s.IsDark ? Color.FromArgb(0x14, 0x14, 0x18) : Color.FromArgb(0xF5, 0xF5, 0xF7);
             BackColor = bg;
-            _shell.DefaultBackgroundColor = bg;
+            if (_shell != null) _shell.DefaultBackgroundColor = bg;
         }
 
         [DllImport("dwmapi.dll")]
@@ -1633,9 +1796,11 @@ namespace Michiamp
             _miNext.Click += (s, e) => Command("next");
             _miShow = new ToolStripMenuItem();
             _miShow.Click += (s, e) => ToggleWindow();
+            _miUpdate = new ToolStripMenuItem();
+            _miUpdate.Click += (s, e) => { ShowFromTray(); InstallUpdate(); };
             _miQuit = new ToolStripMenuItem();
             _miQuit.Click += (s, e) => Quit();
-            _menu.Items.AddRange(new ToolStripItem[] { _miPlay, _miStop, _miPrev, _miNext, new ToolStripSeparator(), _miShow, _miQuit });
+            _menu.Items.AddRange(new ToolStripItem[] { _miPlay, _miStop, _miPrev, _miNext, new ToolStripSeparator(), _miShow, _miUpdate, _miQuit });
             _menu.Opening += (s, e) =>
             {
                 UpdateTray();
@@ -1647,6 +1812,7 @@ namespace Michiamp
             _tray.Text = "Michiamp";
             _tray.ContextMenuStrip = _menu;
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ToggleWindow(); };
+            _tray.BalloonTipClicked += OnBalloonClicked;
             _tray.Visible = true;
             UpdateTray();
         }
@@ -1660,6 +1826,7 @@ namespace Michiamp
             string L = _s.ResolvedLanguage;
             _miShow.Text = Strings.Get(L, Visible && WindowState != FormWindowState.Minimized ? "hide" : "show");
             _miQuit.Text = Strings.Get(L, "quit");
+            UpdateTrayUpdate(L);
             _miPlay.Text = Strings.Get(L, "playPause");
             _miStop.Text = Strings.Get(L, "stop");
             _miPrev.Text = Strings.Get(L, "prev");
@@ -1813,6 +1980,7 @@ namespace Michiamp
             {
                 _s.TrayHintShown = true;
                 _s.Save();
+                _updBalloon = false;
                 _tray.ShowBalloonTip(3000, "Michiamp", Strings.Get(_s.ResolvedLanguage, "trayHint"), ToolTipIcon.Info);
             }
         }
@@ -1843,6 +2011,8 @@ namespace Michiamp
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             _saveTimer.Stop();
             _coverTimer.Stop();
+            if (_updTimer != null) _updTimer.Stop();
+            if (_updCancel != null) _updCancel.Cancel();
             _taskbar.Dispose();
             try { if (_ytmCtl != null) _ytmCtl.Close(); } catch { }
             if (_tray != null)

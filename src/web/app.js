@@ -13,6 +13,8 @@
     set(k, v) { try { localStorage.setItem("mb." + k, JSON.stringify(v)); } catch (e) { } }
   };
 
+  const USED_BEFORE = (() => { try { return Object.keys(localStorage).some(k => k.indexOf("mb.") === 0); } catch (e) { return true; } })();
+
   const EQ_LABELS = ["60", "170", "310", "600", "1K", "3K", "6K", "12K", "14K", "16K"];
   const EQ_PRESETS = {
     flat:      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -125,7 +127,7 @@
     return new Promise(res => {
       const tag = "p" + (++tagSeq);
       pending[tag] = res;
-      post((withInput ? "prompt:" : "confirm:") + [tag, text, def || "", t("ok"), t("cancel")].map(clean).join("\t"));
+      post((withInput ? "prompt:" : "confirm:") + [tag, text.replace(/\n/g, "\u2028"), def || "", t("ok"), t("cancel")].map(clean).join("\t"));   // U+2028: line break
     });
   }
   function onMenuPick(body) {
@@ -170,9 +172,9 @@
       tt = t("nothing"); ss = t("pickMusic");
     }
     if (st && st.loggedIn === false && d && d.hasTrack) login.hidden = false;
-    const tick = S.ticker && d && d.hasTrack && !(st && st.ad) ? [d.artist, d.title].filter(Boolean).join(" - ") : tt;
-    if (S.titleText !== tick + "|" + S.ticker) { S.titleText = tick + "|" + S.ticker; setTitleText(tick); }
+    if (S.titleText !== tt + "|" + S.ticker) { S.titleText = tt + "|" + S.ticker; setTitleText(tt); }   // the artist is already below
     if (subHtml != null) sub.innerHTML = subHtml; else sub.textContent = ss;
+    renderUpdate();
     $("titleBox").title = tt;
     sub.title = ss;
     document.title = d && d.hasTrack ? [d.artist, d.title].filter(Boolean).join(" - ") : "Michiamp";
@@ -196,6 +198,7 @@
     $("rateBtns").hidden = !(st && st.hasTrack && like != null && st.loggedIn !== false);
     $("likeUse").setAttribute("href", like === "LIKE" ? "#i-like" : "#i-like-o");
     $("likeBtn").classList.toggle("on", like === "LIKE");
+    pressed($("likeBtn"), like === "LIKE"); pressed($("dislikeBtn"), like === "DISLIKE");
     $("dislikeUse").setAttribute("href", like === "DISLIKE" ? "#i-dislike" : "#i-dislike-o");
     $("dislikeBtn").classList.toggle("on", like === "DISLIKE");
     renderFsInfo();
@@ -212,9 +215,80 @@
     $("avBtn").hidden = !hasVid;
     $("avBtn").classList.toggle("on", !!(st && ((st.avAvail && st.videoMode) || (!st.avAvail && st.showVideo && !S.videoHidden))));
 
+    markPlayingList();
     updatePip();
     updateViz();
   }
+
+  // ---- New version: the notice takes the line of the artist, once per version. The rest of the bar works as always.
+  // It goes away with the next song (at least 20 s on screen) or with the X, and a dot stays on the Settings button.
+  const UPD_SECONDS = 20;
+  let updHtml = "", updShown = 0, updSong = null;
+  const updFor = (key, v) => t(key).replace("{0}", v);
+  function updNotice() {
+    const u = S.upd, st = S.st;
+    if (!u || S.mini || S.fs || !$("loginBtn").hidden || (st && st.ad)) return "";   // signing in goes first
+    const x = `<button class="updX" data-upd="seen" title="${esc(t("updHide"))}" aria-label="${esc(t("updHide"))}">✕</button>`;
+    const text = s => `<span id="updText">${esc(s)}</span>`;
+    if (u.state === "down") return text(updFor("updDown", u.found || "")) + `<span id="updBar"><i></i></span><span id="updPct"></span><button class="link" data-upd="cancel">${esc(t("cancel"))}</button>`;
+    if (u.state === "install") return text(updFor("updInstall", u.found));
+    if (u.state === "fail") return `<span id="updText" title="${esc(updFor("updFail", u.now))}">${esc(t("updFailed"))}</span><button class="btn" data-upd="go">${esc(t("updRetry"))}</button>` + x;
+    if (u.state === "ready" && u.found && !u.seen)
+      return text(updFor("updReady", u.found)) + `<button class="btn" data-upd="go">${esc(t(u.portable ? "updGet" : "updGo"))}</button><button class="link" data-upd="notes">${esc(t("updNews"))}</button>` + x;
+    return "";
+  }
+  function renderUpdate() {
+    const box = $("upd"), html = updNotice(), u = S.upd;
+    if (html !== updHtml) { updHtml = html; box.innerHTML = html; }
+    box.hidden = !html;
+    $("sub").classList.toggle("upd", !!html);
+    if (html && u.state === "down") { $("updBar").firstElementChild.style.width = u.percent + "%"; $("updPct").textContent = u.percent + " %"; }
+    if (html) fitUpdate();
+  }
+  // Narrow window or long language: a shorter text, then without "What's new"; the text is cut last
+  function fitUpdate() {
+    const u = S.upd, text = $("updText"), notes = $("upd").querySelector("[data-upd=notes]");
+    if (!notes) return;
+    const cut = () => text.scrollWidth > text.clientWidth + 1;
+    notes.hidden = false;
+    text.textContent = text.title = updFor("updReady", u.found);
+    if (cut()) text.textContent = t("versionLabel") + " " + u.found;
+    if (cut()) notes.hidden = true;
+  }
+  setInterval(() => {
+    if (!S.upd || S.upd.state !== "ready" || $("upd").hidden || document.hidden) return;
+    const id = (S.st && S.st.videoId) || "";
+    if (!updSong) updSong = id;
+    if ($("upd").matches(":hover, :focus-within")) return;
+    if (++updShown >= UPD_SECONDS && id && id !== updSong) updateAct("seen");
+  }, 1000);
+  function updateAct(what) {
+    if (what === "seen" && S.upd) { S.upd.seen = true; if (S.upd.state === "fail") S.upd.state = S.upd.found ? "ready" : "idle"; onUpdate(S.upd); }
+    post("update:" + what);
+  }
+  function onUpdate(u) {
+    if (!S.upd || S.upd.found !== u.found) { updShown = 0; updSong = null; }
+    S.upd = u;
+    const has = u.state !== "off" && !!u.found, busy = u.state === "down" || u.state === "install" || u.state === "checking";
+    const gear = document.querySelector(".tb[data-mode=settings]");
+    gear.classList.toggle("dot", has);
+    gear.title = has ? updFor("updReady", u.found) : t("settings");
+    $("updSet").hidden = u.state === "off";
+    $("updNow").textContent = "Michiamp " + u.now;
+    const last = u.last ? new Date(u.last).toLocaleString(i18n.lang, { dateStyle: "medium", timeStyle: "short" }) : "";
+    $("updState").textContent = u.state === "checking" ? t("updChecking") : u.state === "nocheck" ? t("updNoCheck") : u.state === "down" ? updFor("updDown", u.found) + " " + u.percent + " %" :
+      u.state === "install" ? updFor("updInstall", u.found) : u.state === "fail" ? updFor("updFail", u.now) : has ? updFor("updNew", u.found) : last ? updFor("updOk", last) : t("updNoYet");
+    $("updNotes").hidden = !has || busy;
+    const b = $("updBtn"), go = has && u.state !== "nocheck" && u.state !== "checking";
+    b.textContent = u.state === "down" ? t("cancel") : go ? t(u.portable ? "updGet" : "updGo") : t("updCheck");
+    b.classList.toggle("ghost", !go || u.state === "down");
+    b.disabled = u.state === "checking" || u.state === "install";
+    b.dataset.upd = u.state === "down" ? "cancel" : go ? "go" : "check";
+    renderUpdate();
+  }
+  $("upd").addEventListener("click", e => { const b = e.target.closest("[data-upd]"); if (b) updateAct(b.dataset.upd); });
+  $("updBtn").onclick = e => updateAct(e.currentTarget.dataset.upd);
+  $("updNotes").onclick = () => updateAct("notes");
 
   function setTitleText(text) {
     const box = $("titleBox"), title = $("title");
@@ -267,6 +341,7 @@
       renderFmt();
       const seek = $("seek");
       seek.value = dur ? Math.round(cur / dur * 1000) : 0;
+      seek.setAttribute("aria-valuetext", fmt(cur));
       setFill(seek);
       if (S.fs && S.fsKind === "viz") {
         $("fsTime").textContent = `${fmt(cur)} / ${fmt(dur)}`;
@@ -809,11 +884,100 @@
     return F.on ? F.c : null;
   }
   // ---- Stargazing cat: Michiamp's cat sits on a hill with its headphones on and looks at the sky while it
-  // listens. A giant ringed planet rises close behind the mountains (its rings turn very, very slowly), a small
-  // blue planet and a small black hole hang far away (the black hole flashes with strong bass), the moon goes from
-  // new to full and back to new over each song, faint shooting stars cross the far sky on the beat and now and
+  // listens. A giant ringed planet rises close behind the mountains (it turns very, very slowly, with its rings), a small
+  // blue planet and a small black hole hang far away (the black hole flashes with strong bass), the moon has the
+  // real phase of tonight, faint shooting stars cross the far sky on the beat and now and
   // then a comet drifts slowly by. Fireflies float over the grass. The cat has a life of its own (see CAT_CELLS).
-  const MOON_CYCLE = 15 * 60 * 1000;   // moon cycle when no song is playing
+  // The giant planet turns once every 4 hours of the clock (Saturn takes 10 and a half), so it shows another side to
+  // whoever leaves Michiamp open, or comes back later
+  const PLANET_DAY = 4 * 3600 * 1000;
+  const planetSkin = { img: null, data: null };          // img/planet.webp: longitude across; latitude down, from the pole to a little under the equator
+  function planetMap() {
+    if (!planetSkin.img) { planetSkin.img = new Image(); planetSkin.img.src = "img/planet.webp"; }
+    const im = planetSkin.img;
+    if (!planetSkin.data && im.complete && im.naturalWidth) {
+      const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight;
+      const g = c.getContext("2d", { willReadFrequently: true }); g.drawImage(im, 0, 0); planetSkin.data = g.getImageData(0, 0, c.width, c.height);
+    }
+    return planetSkin.data;
+  }
+  // The part of the sphere in sight. Where each of its points falls on the map is worked out once; the picture is made
+  // a few rows per frame in a second canvas, and they are swapped when it is whole. Its axis is the one of the rings
+  function planetFace(GP, W, H) {
+    const y0 = Math.max(0, Math.floor(GP.y - GP.r)), w = Math.ceil(Math.min(W, GP.x + GP.r)), h = Math.ceil(H * 0.86 - y0), q = Math.max(0.75, H / 1100);
+    const cw = Math.ceil(w / q), ch = Math.ceil(h / q), lon = new Float32Array(cw * ch), lat = new Float32Array(cw * ch);
+    const inc = Math.asin(GP.flat), ci = Math.cos(inc), si = Math.sin(inc), ct = Math.cos(GP.tilt), st = -Math.sin(GP.tilt);
+    for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+      const a = (i * q - GP.x) / GP.r, b = (y0 + j * q - GP.y) / GP.r, d = a * a + b * b, k = j * cw + i;
+      if (d >= 1.02) { lat[k] = -1; continue; }
+      const X = a * ct - b * st, Y = a * st + b * ct, z = Math.sqrt(Math.max(0, 1 - d));
+      lat[k] = Math.min(0.999, (0.5 - Math.asin(Math.max(-1, Math.min(1, z * si - Y * ci))) / Math.PI) / 0.56);
+      lon[k] = Math.atan2(X, Y * si + z * ci) / 6.28318;
+    }
+    const bufs = [0, 1].map(() => { const c = document.createElement("canvas"); c.width = cw; c.height = ch; return c; });
+    const im = bufs[0].getContext("2d").createImageData(cw, ch), D = im.data;
+    let front = null, back = 0, row = 0, turn = 0;
+    const rows = (M, n) => {
+      const T = M.data, mw = M.width, mh = M.height, end = Math.min(ch, row + n);
+      if (!row) turn = Date.now() % PLANET_DAY / PLANET_DAY;
+      for (let k = row * cw; k < end * cw; k++) {
+        const o = k * 4; if (lat[k] < 0) { D[o + 3] = 0; continue; }
+        let u = (lon[k] - turn) % 1; if (u < 0) u += 1;
+        u *= mw; const v = Math.min(mh - 1.01, lat[k] * mh), ux = Math.min(mw - 1, u | 0), vy = v | 0, fu = u - ux, fv = v - vy;
+        const p = (vy * mw + ux) * 4, p1 = (vy * mw + (ux + 1) % mw) * 4, p2 = p + mw * 4, p3 = p1 + mw * 4;
+        for (let m = 0; m < 3; m++) { const t = T[p + m] + (T[p1 + m] - T[p + m]) * fu, l = T[p2 + m] + (T[p3 + m] - T[p2 + m]) * fu; D[o + m] = t + (l - t) * fv; }
+        D[o + 3] = 255;
+      }
+      row = end;
+      if (row < ch) return;
+      bufs[back].getContext("2d").putImageData(im, 0, 0); front = bufs[back]; back = 1 - back; row = 0;
+    };
+    return g => {
+      const M = planetMap();
+      if (M) rows(M, front ? Math.ceil(ch / 60) : ch);              // the first time, all of it
+      if (front) { g.save(); g.beginPath(); g.arc(GP.x, GP.y, GP.r, 0, Math.PI * 2); g.clip(); g.drawImage(front, 0, y0, cw * q, ch * q); g.restore(); }
+    };
+  }
+  // Real constellations, as they are seen from the southern half of the world: the Southern Cross with its two
+  // pointers, and Orion (looking north, upside down) or Scorpius, which are never up together. No lines: they are
+  // there for those who know them. Each star: right ascension (hours), declination, magnitude, color
+  const CONST = {
+    cross: { ra: 12.52, dec: -60.1, k: 12.5, flip: 1, stars: [[12.443, -63.099, 0.8], [12.795, -59.689, 1.25], [12.519, -57.113, 1.6, "255,160,120"], [12.252, -58.749, 2.8], [12.356, -60.401, 3.6, "255,196,140"],
+      [14.660, -60.834, -0.3, "255,240,210"], [14.064, -60.373, 0.6]] },
+    orion: { ra: 5.58, dec: 0, k: 9.6, flip: -1, stars: [[5.919, 7.407, 0.5, "255,160,120"], [5.242, -8.202, 0.1], [5.419, 6.350, 1.6], [5.533, -0.299, 2.2], [5.604, -1.202, 1.7], [5.679, -1.943, 1.8], [5.796, -9.670, 2.1],
+      [5.586, 9.934, 3.4], [5.591, -5.910, 2.8], [5.588, -5.39, 2.9, "255,190,220"], [5.587, -4.6, 3.8]] },
+    scorpius: { ra: 16.85, dec: -32, k: 8.4, flip: 1, stars: [[16.490, -26.432, 1.0, "255,160,120"], [16.091, -19.805, 2.6], [16.006, -22.622, 2.3], [15.981, -26.114, 2.9], [16.353, -25.593, 2.9], [16.598, -28.216, 2.8],
+      [16.836, -34.293, 2.3, "255,196,140"], [16.864, -38.047, 3.0], [16.910, -42.361, 3.6, "255,196,140"], [17.203, -43.239, 3.3], [17.622, -42.998, 1.9], [17.793, -40.127, 3.0], [17.708, -39.030, 2.4], [17.560, -37.104, 1.6], [17.513, -37.296, 2.7]] }
+  };
+  function placeConst(name, cx, cy, u) {
+    const C = CONST[name], rad = Math.PI / 180, d0 = C.dec * rad;
+    return C.stars.map(([ra, dec, mag, col]) => {
+      const a = (ra - C.ra) * 15 * rad, d = dec * rad, c = Math.sin(d0) * Math.sin(d) + Math.cos(d0) * Math.cos(d) * Math.cos(a), k = C.flip * C.k * u / rad / c;
+      return { name, x: cx - k * Math.cos(d) * Math.sin(a), y: cy - k * (Math.cos(d0) * Math.sin(d) - Math.sin(d0) * Math.cos(d) * Math.cos(a)),
+               z: Math.max(1.05, 2.5 - mag * 0.42) * u, col: col || "190,214,255", p: rnd(0, 6.3), a: Math.max(0.6, 1 - mag * 0.07) };
+    });
+  }
+  function drawConst(g, S, T, treble, dt) {
+    // Orion or Scorpius, one for each song; one fades out as the other comes in
+    const id = S.song || ""; let h = 0; for (let i = 0; i < id.length; i++) h = h * 31 + id.charCodeAt(i) | 0;
+    const want = h & 1 ? 1 : 0;
+    S.south = S.south == null ? want : S.south + Math.max(-dt / 4, Math.min(dt / 4, want - S.south));
+    for (const s of S.consts) {
+      const on = s.name === "cross" ? 1 : s.name === "orion" ? 1 - S.south : S.south;
+      if (on <= 0) continue;
+      const tw = on * s.a * (0.88 + 0.12 * Math.sin(T * 1.7 + s.p) + treble * 0.15 * Math.sin(T * 9 + s.p));
+      g.globalAlpha = Math.min(1, 0.55 * tw); g.drawImage(glowSprite(s.col), s.x - s.z * 3.4, s.y - s.z * 3.4, s.z * 6.8, s.z * 6.8);
+      g.globalAlpha = Math.min(1, tw); g.fillStyle = "#fff"; g.beginPath(); g.arc(s.x, s.y, s.z * 0.8, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+  // Is that place of the sky on the lit part of the moon?
+  function onLitMoon(mo, p, x, y) {
+    const dx = (x - mo.x) / mo.r, dy = (y - mo.y) / mo.r;
+    if (p < 0 || dx * dx + dy * dy >= 1) return false;
+    const k = Math.cos(p * Math.PI * 2) * Math.sqrt(1 - dy * dy);
+    return p < 0.5 ? dx > k : dx < -k;
+  }
   function stargazeSetup(W, H) {
     const u = H / 810, rand = (a, b) => a + Math.random() * (b - a);
     const S = { W, H, u, meteors: [], en: 0, bhFlash: 0, comet: null, cometT: rnd(10, 60), song: null, fall: 0, ringA: rnd(0, 6.3), moonP: -1 };
@@ -841,26 +1005,12 @@
     S.sky = sky;
 
     // The giant planet, close: rising behind the mountains on the left, only its top visible. Its bands follow its
-    // rings. Body and the even bands of the rings are drawn once; the clumps in the rings move every frame.
+    // rings. Its shadows and the even bands of the rings are drawn once; its skin turns, and so do the clumps in the rings.
     const GP = S.gp = { r: 540 * u, x: W * 0.03, y: H * 1.06, tilt: -0.44, flat: 0.17 };
+    GP.face = planetFace(GP, W, H);
     const body = document.createElement("canvas"); body.width = body.height = Math.ceil(GP.r * 2 + 8);
     {
       const p = body.getContext("2d"), m = body.width / 2, r = GP.r;
-      p.save(); p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.clip();
-      p.translate(m, m); p.rotate(GP.tilt);
-      p.fillStyle = "#c9a97c"; p.fillRect(-r * 1.5, -r * 1.5, r * 3, r * 3);
-      const cols = ["#e6cfa3", "#c79a68", "#a8784f", "#d9b98a", "#8f6446", "#e9d6b2", "#b88b5e", "#f0e2c4"];
-      for (let yy = -r * 1.15; yy < r * 1.15;) {
-        const h = rand(6, 38) * u, amp = rand(1, 6) * u, fr = rand(2, 7), ph = rand(0, 6.3);
-        p.globalAlpha = rand(0.35, 0.85); p.fillStyle = cols[Math.random() * cols.length | 0]; p.beginPath();
-        for (let x = -r * 1.3; x <= r * 1.3; x += 12 * u) p.lineTo(x, yy + Math.sin(x / r * fr + ph) * amp);              // wavy edges: currents
-        for (let x = r * 1.3; x >= -r * 1.3; x -= 12 * u) p.lineTo(x, yy + h + Math.sin(x / r * fr * 1.3 + ph + 2) * amp);
-        p.closePath(); p.fill();
-        yy += h * rand(0.6, 1);
-      }
-      p.globalAlpha = 0.55; p.fillStyle = "#b5704a"; p.beginPath(); p.ellipse(r * 0.28, -r * 0.42, 50 * u, 21 * u, 0, 0, Math.PI * 2); p.fill();   // a storm
-      p.globalAlpha = 0.5; p.fillStyle = "#ecd0a6"; p.beginPath(); p.ellipse(r * 0.28, -r * 0.42, 32 * u, 11 * u, 0, 0, Math.PI * 2); p.fill();
-      p.restore();
       // It is night: the planet is dim, lit only from the upper right (a bright crescent), with a thin haze on the rim
       p.fillStyle = "rgba(24,14,48,0.45)"; p.beginPath(); p.arc(m, m, r, 0, Math.PI * 2); p.fill();
       const sh = p.createRadialGradient(m + r * 0.7, m - r * 0.7, r * 0.05, m + r * 0.35, m - r * 0.35, r * 1.4);
@@ -879,8 +1029,7 @@
     }
     GP.clumps = [];
     for (let i = 0; i < 70; i++) GP.clumps.push({ r: rand(1.42, 2.1), w: rand(5, 16) * u, a0: rand(0, 6.3), len: rand(0.04, 0.2), a: rand(0.04, 0.12), dark: Math.random() < 0.4 });
-    const gps = canvas();
-    g = gps.getContext("2d");
+    const ringsBack = canvas(), ringsFront = canvas();
     const ringHalf = (front, clumpsAt) => {
       g.save(); g.translate(GP.x, GP.y); g.rotate(GP.tilt); g.scale(1, GP.flat);
       g.beginPath(); g.rect(-W * 4, front ? 0 : -W * 4, W * 8, W * 4); g.clip();
@@ -892,10 +1041,9 @@
       }
       g.restore(); g.globalAlpha = 1;
     };
-    ringHalf(false);
-    g.drawImage(body, GP.x - body.width / 2, GP.y - body.height / 2);
-    ringHalf(true);
-    S.gpStatic = gps;
+    g = ringsBack.getContext("2d"); ringHalf(false);
+    g = ringsFront.getContext("2d"); ringHalf(true);
+    Object.assign(GP, { body, ringsBack, ringsFront });
     S.ringHalf = (gg, front, at) => { const keep = g; g = gg; ringHalf(front, at); g = keep; };
 
     // Land in three layers, from far to near: two mountain ridges and the hill. The ground of each is drawn once; its
@@ -929,6 +1077,10 @@
     // Twinkling stars (drawn every frame)
     S.stars = [];
     for (let i = 0; i < 170; i++) S.stars.push({ x: rand(0, W), y: rand(0, S.horizon * 0.95), z: rand(1, 2.4) * u, p: rand(0, 6.3), s: rand(0.5, 2.5), c: Math.random() < 0.25 ? "#bcd2ff" : Math.random() < 0.2 ? "#ffd9b0" : "#ffffff" });
+    S.consts = [...placeConst("cross", W * 0.72, H * 0.325, u), ...placeConst("orion", W * 0.425, H * 0.17, u), ...placeConst("scorpius", W * 0.425, H * 0.17, u)];
+    const near = (a, d) => S.consts.some(b => Math.hypot(a.x - b.x, a.y - b.y) < d * u);
+    S.stars = S.stars.filter(a => !near(a, 13));                    // nothing that could be taken for one of theirs
+    for (const a of S.stars) if (near(a, 70)) a.z = Math.min(a.z, 1.2 * u);
     // The small blue planet (no rings)
     {
       const r = 20 * u, c = document.createElement("canvas"); c.width = c.height = Math.ceil(r * 2 + 4);
@@ -942,13 +1094,12 @@
       p.globalAlpha = 1; p.fillStyle = sh; p.fillRect(0, 0, c.width, c.height);
       S.blue = { x: W * 0.5, y: H * 0.3, r, img: c };
     }
-    // Moon texture (craters), lit by the phase every frame
+    // The side of the moon that the Earth sees, from the map of NASA (img/moon.webp); drawMoon lights it by its phase
     const mr = 54 * u, mc = document.createElement("canvas"); mc.width = mc.height = Math.ceil(mr * 2 + 4);
-    const mg = mc.getContext("2d"), mm = mc.width / 2;
-    mg.beginPath(); mg.arc(mm, mm, mr, 0, Math.PI * 2); mg.clip();
-    const mgr = mg.createRadialGradient(mm - mr * 0.3, mm - mr * 0.3, mr * 0.2, mm, mm, mr);
-    mgr.addColorStop(0, "#fbf7ea"); mgr.addColorStop(1, "#cfc8b4"); mg.fillStyle = mgr; mg.fillRect(0, 0, mc.width, mc.height);
-    for (let i = 0; i < 26; i++) { const cr = rand(2, 11) * u; mg.globalAlpha = rand(0.08, 0.22); mg.fillStyle = "#7d7666"; mg.beginPath(); mg.arc(mm + rand(-mr, mr), mm + rand(-mr, mr), cr, 0, Math.PI * 2); mg.fill(); }
+    const mg = mc.getContext("2d"), mm = mc.width / 2, mi = new Image();
+    mg.fillStyle = "#b9b4a8"; mg.beginPath(); mg.arc(mm, mm, mr, 0, Math.PI * 2); mg.fill();   // until it loads
+    mi.onload = () => { mg.imageSmoothingQuality = "high"; mg.clearRect(0, 0, mc.width, mc.height); const q = mr * 1.006; mg.drawImage(mi, mm - q, mm - q, q * 2, q * 2); };   // (the picture has a thin empty edge)
+    mi.src = "img/moon.webp";
     S.moon = { x: W * 0.86, y: H * 0.24, r: mr, img: mc };
     // The small black hole far away
     S.bh = { x: W * 0.64, y: H * 0.14, w: 132 * u };
@@ -1105,7 +1256,6 @@
       if (S.trainT <= 0) { S.trainT = rnd(600, 1500); launch(18 + (Math.random() * 9 | 0)); }
       else if (S.satT <= 0) { S.satT = rnd(60, 180); launch(1); }
     }
-    g.fillStyle = "#f4f7ff";
     S.sats = S.sats.filter(s => {
       s.t += dt;
       let alive = false;
@@ -1115,7 +1265,10 @@
         const x = s.x + s.vx * t, y = s.y + s.vy * t, a = s.a * Math.max(0, Math.min(1, (s.end - t) / 2.5));
         if (x < -10 * u || x > W + 10 * u || y < -10 * u || a <= 0) continue;
         alive = true;
-        g.globalAlpha = a * (s.n > 1 ? 0.8 + 0.2 * Math.sin(i * 2.4) : 1); g.beginPath(); g.arc(x, y, (s.n > 1 ? 1 : 1.35) * u, 0, Math.PI * 2); g.fill();
+        // against the bright side of the moon it is only a dark dot; over the dark side the sun still lights it
+        const dark = onLitMoon(S.moon, S.moonP, x, y);
+        g.fillStyle = dark ? "#1b1822" : "#f4f7ff";
+        g.globalAlpha = a * (dark ? 0.95 : s.n > 1 ? 0.8 + 0.2 * Math.sin(i * 2.4) : 1); g.beginPath(); g.arc(x, y, (s.n > 1 ? 1 : 1.35) * u, 0, Math.PI * 2); g.fill();
       }
       return alive;
     });
@@ -1132,20 +1285,23 @@
     }
     return glowImgs[rgb];
   }
-  // Moon phase: one whole cycle over the song (new at the start, full in the middle, new again at the end)
-  function moonTarget() {
-    const d = disp();
-    if (d && d.hasTrack && d.dur > 0) return Math.min(0.999, currentTime() / d.dur);
-    return (Date.now() % MOON_CYCLE) / MOON_CYCLE;
+  // Real phase of the moon at that time: 0 new, 0.25 first quarter, 0.5 full, 0.75 last quarter. Main terms of
+  // Meeus, "Astronomical Algorithms", chapter 48: angle between the moon and the sun as seen from the Earth
+  function moonPhase(ms) {
+    const T = (ms / 86400000 + 2440587.5 - 2451545) / 36525, sin = a => Math.sin(a * Math.PI / 180);
+    const D = 297.8501921 + 445267.1114034 * T, M = 357.5291092 + 35999.0502909 * T, N = 134.9633964 + 477198.8675055 * T;
+    const a = D + 6.289 * sin(N) - 2.1 * sin(M) + 1.274 * sin(2 * D - N) + 0.658 * sin(2 * D) + 0.214 * sin(2 * N) + 0.11 * sin(D);
+    return ((a / 360) % 1 + 1) % 1;
   }
   function drawMoon(g, mo, p, glow) {
     const { x, y, r, img } = mo, k = Math.cos(p * Math.PI * 2), waxing = p < 0.5, lit = (1 - k) / 2;
+    // The dark part is solid, with no stars through it, and the Earth lights it a little (more when the moon is thin)
+    g.fillStyle = "#0d0c1f"; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    // The glow is in the air, in front of the moon too: the dark part is never darker than the sky around it
     const halo = g.createRadialGradient(x, y, r * 0.9, x, y, r * 3.2);
     halo.addColorStop(0, `rgba(255,248,220,${0.03 + 0.3 * lit + glow * 0.08 * lit})`); halo.addColorStop(1, "rgba(255,248,220,0)");
     g.fillStyle = halo; g.beginPath(); g.arc(x, y, r * 3.2, 0, Math.PI * 2); g.fill();
-    // The dark part is solid: no stars through it, only a faint earthshine
-    g.fillStyle = "#121019"; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-    g.globalAlpha = 0.1; g.drawImage(img, x - img.width / 2, y - img.height / 2); g.globalAlpha = 1;
+    g.globalAlpha = 0.11 * (1 - lit); g.drawImage(img, x - img.width / 2, y - img.height / 2); g.globalAlpha = 1;
     if (lit < 0.005) return;
     g.save();
     g.beginPath();
@@ -1197,6 +1353,7 @@
     // a direction of its own for each song; now and then one goes another way
     const song = playingId();
     if (S.song !== song) { S.song = song; const a = rnd(0.3, 0.95); S.fall = Math.random() < 0.5 ? a : Math.PI - a; }
+    drawConst(g, S, T, m.treble, dt);
     const spawn = str => {
       if (S.meteors.length >= 5) return;
       const ang = Math.random() < 0.12 ? rnd(0.2, Math.PI - 0.2) : S.fall + rnd(-0.1, 0.1), sp = (230 + str * 150) * u;
@@ -1249,16 +1406,15 @@
     const bl = S.blue, by2 = bl.y + Math.sin(T * 0.02) * 6 * u;
     g.globalAlpha = 0.35; g.drawImage(glowSprite("150,200,255"), bl.x - bl.r * 1.8, by2 - bl.r * 1.8, bl.r * 3.6, bl.r * 3.6); g.globalAlpha = 1;
     g.drawImage(bl.img, bl.x - bl.img.width / 2, by2 - bl.img.height / 2);
-    // the moon: one cycle over the song (it follows a jump in the song smoothly)
-    const mt = moonTarget();
-    if (S.moonP < 0) S.moonP = mt;
-    let dp = mt - S.moonP; dp -= Math.round(dp);
-    S.moonP = ((S.moonP + dp * Math.min(1, dt * 2)) % 1 + 1) % 1;
+    S.moonP = moonPhase(Date.now());                                 // the moon of tonight
     drawMoon(g, S.moon, S.moonP, m.energy);
     // the giant planet and its rings; clumps in the rings go round very slowly (those behind it are hidden by it)
-    S.ringA += dt * 0.012;
-    g.drawImage(S.gpStatic, 0, 0);
+    S.ringA -= dt * 0.012;                                         // the same way the planet turns
     const gp = S.gp;
+    g.drawImage(gp.ringsBack, 0, 0);
+    gp.face(g);
+    g.drawImage(gp.body, gp.x - gp.body.width / 2, gp.y - gp.body.height / 2);
+    g.drawImage(gp.ringsFront, 0, 0);
     g.save(); g.beginPath(); g.rect(0, 0, W, H); g.arc(gp.x, gp.y, gp.r, 0, Math.PI * 2); g.clip("evenodd");
     S.ringHalf(g, false, S.ringA);
     g.restore();
@@ -1295,6 +1451,7 @@
   // img/cat.webp holds the pictures in cells of 256 px, 10 per row, in this order. a: looking at the sky,
   // b: ahead, c: at the viewer, d: down, e: back, f: licks a paw, g: scratches, h: kneads, i: lies down,
   // j: lying with its eyes open, k: falls asleep, l: wakes up with a yawn.
+  const CAT_SIZE = 0.7;   // small in front of the sky, but its face can still be read at 1080p (1: 72 px at 810p)
   const CAT_CELLS = ("a1 a2 a3 b2 b3 b4 b5 b6 c2 c3 c4 c5 c6 d2 d3 d4 d5 d6 e2 e3 e4 e5 e6 f2 f3 f4 f5 f6 f7 f8 " +
     "g1 g2 g3 g4 g5 g6 g7 h3 h5 i3 i4 i5 i6 i7 i8 i9 i10 j2 k2 k4 l3 l4 l5 k5 k6").split(" ");
   const CAT_ROW = 10, CAT_FPS = 12, CAT_SLEEP = 60 * 1000;   // goes to sleep after a minute without music
@@ -1359,7 +1516,7 @@
     if (!catImg.src) catImg.src = "img/cat.webp";
     if (!catImg.complete || !catImg.naturalWidth) return;
     if (!sc.cat) {                                                    // all the pictures at the size of this screen, once
-      const w = Math.round(72 * u / 383 * 512), rows = Math.ceil(CAT_CELLS.length / CAT_ROW), cv = document.createElement("canvas");
+      const w = Math.round(72 * CAT_SIZE * u / 383 * 512), rows = Math.ceil(CAT_CELLS.length / CAT_ROW), cv = document.createElement("canvas");
       cv.width = w * CAT_ROW; cv.height = w * rows;
       const cg = cv.getContext("2d"); cg.imageSmoothingQuality = "high";
       CAT_CELLS.forEach((_, i) => { const x = i % CAT_ROW, y = i / CAT_ROW | 0; cg.drawImage(catImg, x * 256, y * 256, 256, 256, x * w, y * w, w, w); });
@@ -1369,12 +1526,12 @@
       sc.cat = { w, img: cv, dark };
     }
     const w = sc.cat.w, i = CAT_CELLS.indexOf(c.cell);
-    const sx = i % CAT_ROW * w, sy = (i / CAT_ROW | 0) * w, x = Math.round(sc.catX - w * 200 / 512), y = Math.round(sc.catY + 3.6 * u - w * 469.5 / 512);
+    const sx = i % CAT_ROW * w, sy = (i / CAT_ROW | 0) * w, x = Math.round(sc.catX - w * 200 / 512), y = Math.round(sc.catY + 3.6 * CAT_SIZE * u - w * 469.5 / 512);
     g.drawImage(sc.cat.img, sx, sy, w, w, x, y, w, w);
     // the moon lights it: bright under a full moon, in the dark with a new one
     g.globalAlpha = 0.62 * (1 - moonLight(sc)); g.drawImage(sc.cat.dark, sx, sy, w, w, x, y, w, w); g.globalAlpha = 1;
     // little music notes rise from it all the time while music plays, a bit sooner on strong beats
-    const low = "ijkl".includes(c.cell[0]), hy = sc.catY - (low ? 50 : 76) * u;
+    const low = "ijkl".includes(c.cell[0]), hy = sc.catY - (low ? 50 : 76) * CAT_SIZE * u;
     c.noteT -= dt * (m.hit > 0.7 ? 6 : 1);
     if (!quiet && c.noteT <= 0) {
       c.noteT = rnd(0.7, 1.2); c.notes.push({ x: rnd(-14, 14), t: 0, s: Math.random() < 0.5 ? "\u266a" : "\u266b", d: rnd(-1, 1) });
@@ -1391,7 +1548,7 @@
     for (const z of c.zs) {
       const k = z / 3.6;
       g.globalAlpha = 0.9 * Math.min(1, z * 3) * (1 - k); g.font = `bold ${(8 + 9 * k) * u}px "Segoe UI", sans-serif`;
-      g.fillText("z", sc.catX + (12 + 24 * k + 4 * Math.sin(z * 2)) * u, sc.catY - (44 + 42 * k) * u);
+      g.fillText("z", sc.catX + (12 * CAT_SIZE + 24 * k + 4 * Math.sin(z * 2)) * u, sc.catY - (44 * CAT_SIZE + 42 * k) * u);
     }
     g.globalAlpha = 1;
   }
@@ -1405,8 +1562,8 @@
     const on = S.fs && S.fsKind === "viz";
     $("fsViz").hidden = !on;
     if (!on && S.fxOpen) toggleFxMenu(false);
-    // effect that no longer exists: wave → oscilloscope, gravity assist, black hole and runner → stargazing cat, volcano → bars
-    if (FS_MODES.indexOf(S.fsVizMode) < 0) S.fsVizMode = { wave: "scope", slingshot: "stargaze", blackhole: "stargaze", runner: "stargaze" }[S.fsVizMode] || "bars";
+    // effect that no longer exists: wave → oscilloscope, gravity assist and black hole → stargazing cat, volcano → bars
+    if (FS_MODES.indexOf(S.fsVizMode) < 0) S.fsVizMode = { wave: "scope", slingshot: "stargaze", blackhole: "stargaze" }[S.fsVizMode] || "bars";
     post("cmd:vizfast|" + (on ? 1 : 0));
     syncVizData();
     $("fsModeName").textContent = t(MODE_NAME[S.fsVizMode] || "mBars");
@@ -1492,6 +1649,171 @@
   }
 
   // ============================================================ Modes / panels
+  // ---- Guided tour: the first time Michiamp opens, and from Settings. A balloon next to each group of controls explains
+  // it in a few words, with its panel open behind, and then the functions that are easy to miss.
+  const TOUR = [
+    { t: "tu0", icon: "" },
+    { t: "tu1", on: ["prevBtn", "repeatBtn"], icon: "i-play", keys: ["@spaceKey", "Shift + ← →"] },
+    { t: "tu2", on: ["titleBox", "sub"], also: "art", icon: "i-note" },
+    { t: "tu3", on: ["rateBtns", "shareBtn"], icon: "i-like" },
+    { t: "tu4", on: ["volWrap"], icon: "i-vol", keys: ["↑ ↓", "M"] },
+    { t: "tu5", on: ["#tools [data-mode=search]", "#tools [data-mode=queue]"], icon: "i-library", keys: ["Ctrl + F", "L", "P"] },
+    { t: "tuEq", on: [".eqKeys", "eqPresets"], mode: "eq", icon: "i-eq", keys: ["G"] },
+    { t: "tu6", on: ["#tools [data-mode=settings]"], mode: "settings", icon: "i-settings", keys: ["Ctrl + O", "T", "F1"] },
+    { t: "tu8", icon: "i-star", list: [["F", "tuFull"], ["Ctrl + M", "tuMini"], ["J", "tuJump"], ["T", "tuTheme"], ["F1", "tuKeys"]] }
+  ];
+  // The first time a visualizer opens in full screen: what is not in sight there
+  const FS_TOUR = [
+    { t: "tf1", on: ["#fsCtl [data-fs=mode]"], icon: "i-eq", keys: ["E"] },
+    { t: "tf2", on: ["#fsCtl [data-fs=prev]", "#fsCtl [data-fs=pp]", "#fsCtl [data-fs=next]"], icon: "i-play", keys: ["@spaceKey", "Shift + ← →", "T"] },
+    { t: "tf3", on: ["#fsCtl [data-fs=exit]"], icon: "i-exitfs", keys: ["Esc", "F", "V"] }
+  ];
+  let steps = TOUR;
+  const tourEl = k => $(k) || document.querySelector(k);
+  const kbd = k => `<kbd>${esc(k[0] === "@" ? t(k.slice(1)) : k)}</kbd>`;
+  function startTour() {
+    if (S.mini || S.fs) return;
+    store.set("tour", 1);
+    steps = TOUR; S.tour = 0; S.tourFrom = S.mode;
+    hideMenubar();
+    document.body.classList.add("touring");                          // shows every button, also without a song
+    $("tour").hidden = false;
+    renderTour();
+  }
+  function startFsTour() {
+    if (S.tour != null || !S.fs || S.fsKind !== "viz") return;
+    store.set("fsTour", 1);
+    steps = FS_TOUR; S.tour = 0;
+    $("fsViz").classList.remove("idle");
+    $("tour").hidden = false;
+    renderTour();
+  }
+  function endTour() {
+    if (S.tour == null) return;
+    S.tour = null;
+    document.body.classList.remove("touring");
+    $("tour").hidden = true;
+    if (steps === FS_TOUR) { fsIdleLater(); return; }
+    setMode(S.tourFrom === "settings" && S.mode !== "settings" ? "settings" : S.mode);   // back to Settings, or to the bar only
+    renderMeta();
+  }
+  function renderTour() {
+    const i = S.tour, s = steps[i], last = i === steps.length - 1, m = s.mode || "search";
+    if (steps === TOUR && S.mode !== m) { S.mode = m; renderMode(); post("mode:" + m); }
+    $("tourCard").innerHTML = `
+      <div class="tuIcon">${s.icon ? svg(s.icon) : `<img src="img/michiamp.png" alt="">`}</div>
+      <div class="tuTx"><h3>${esc(t(s.t))}</h3><p>${esc(t(s.t + "d")).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")}</p>` +
+        (s.keys ? `<div class="tuKeys">${s.keys.map(kbd).join("")}</div>` : "") +
+        (s.list ? `<ul class="tuList">${s.list.map(([k, d]) => `<li>${kbd(k)}<span>${esc(t(d))}</span></li>`).join("")}</ul>` : "") + `</div>`;
+    $("tourDots").innerHTML = steps.map((_, k) => `<i class="${k === i ? "on" : ""}"></i>`).join("");
+    $("tourSkip").textContent = t("tourSkip"); $("tourSkip").style.visibility = last ? "hidden" : "";
+    $("tourBack").textContent = t("back"); $("tourBack").hidden = !i;
+    $("tourNext").textContent = t(last ? "tourDone" : i || steps === FS_TOUR ? "tourNext" : "tourStart");
+    placeTour();
+    $("tourNext").focus();
+  }
+  // The light around the controls, and the arrow of the card under it
+  function placeTour() {
+    if (S.tour == null) return;
+    const ring = $("tourRing"), els = (steps[S.tour].on || []).map(tourEl).filter(e => e && e.offsetWidth), bar = $("bar").getBoundingClientRect();
+    const box = $("tourPane"), bw = box.offsetWidth, bh = box.offsetHeight;
+    const at = (x, y) => { box.style.left = Math.max(10, Math.min(innerWidth - bw - 10, x)) + "px"; box.style.top = Math.max(6, Math.min(innerHeight - bh - 8, y)) + "px"; };
+    ring.hidden = !els.length; $("tourRing2").hidden = !steps[S.tour].also; $("tour").classList.toggle("point", !!els.length);
+    const all = `M0 0H${innerWidth}V${innerHeight}H0Z`, hole = (l, tp, w, h, q) =>
+      `M${l + q} ${tp}h${w - 2 * q}a${q} ${q} 0 0 1 ${q} ${q}v${h - 2 * q}a${q} ${q} 0 0 1 ${-q} ${q}h${2 * q - w}a${q} ${q} 0 0 1 ${-q} ${-q}v${2 * q - h}a${q} ${q} 0 0 1 ${q} ${-q}z`;
+    if (!els.length) { $("tourDim").style.clipPath = "none"; at((innerWidth - bw) / 2, (innerHeight - bh) / 2); return; }
+    const r = els.map(e => e.getBoundingClientRect()), pad = 5;
+    const l = Math.max(2, Math.min(...r.map(x => x.left)) - pad), tp = Math.max(2, Math.min(...r.map(x => x.top)) - pad);
+    const rt = Math.min(innerWidth - 2, Math.max(...r.map(x => x.right)) + pad), b = Math.min((els[0].closest("#bar") ? bar.bottom : innerHeight) - 2, Math.max(...r.map(x => x.bottom)) + pad);
+    const put = (el, x, y, w, h) => { Object.assign(el.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); return hole(x, y, w, h, 10); };
+    let clear = put(ring, l, tp, rt - l, b - tp);
+    if (steps[S.tour].also) { const a = $(steps[S.tour].also).getBoundingClientRect(); clear += put($("tourRing2"), a.left - 5, a.top - 5, a.width + 10, a.height + 10); }
+    $("tourDim").style.clipPath = `path(evenodd, "${all}${clear}")`;
+    const mid = (l + rt) / 2;
+    const above = tp > innerHeight / 2;                                // under the controls, or over them at the bottom of the screen
+    $("tour").classList.toggle("above", above);
+    at(mid - Math.min(bw / 2, 90), above ? tp - bh - 13 : b + 13);     // a little to the right
+    box.style.setProperty("--tu-x", Math.max(18, Math.min(bw - 18, mid - parseFloat(box.style.left))) + "px");
+  }
+  function stepTour(d) {
+    if (S.tour == null) return;
+    const n = S.tour + d;
+    if (n >= steps.length) endTour(); else if (n >= 0) { S.tour = n; renderTour(); }
+  }
+  $("tourNext").onclick = () => stepTour(1);
+  $("tourBack").onclick = () => stepTour(-1);
+  $("tourSkip").onclick = endTour;
+  $("tourBtn").onclick = () => { store.set("fsTour", 0); startTour(); };   // the one of the full screen comes back too
+  window.addEventListener("resize", () => requestAnimationFrame(placeTour));
+  window.addEventListener("keydown", e => {                             // before the shortcuts of the player
+    if (S.tour == null) return;
+    e.stopImmediatePropagation();
+    const press = e.key === "Enter" || e.key === " ";
+    if (e.key === "Tab" || (press && e.target.closest && e.target.closest("#tour button"))) return;
+    e.preventDefault();
+    if (e.key === "Escape") endTour(); else if (press || e.key === "ArrowRight") stepTour(1); else if (e.key === "ArrowLeft") stepTour(-1);
+  }, true);
+
+  // ---- Global shortcuts (Help, Keyboard shortcuts). Windows registers them in the host; here they are shown and recorded
+  const HOTKEYS = [["playPause", "hkPlay"], ["next", "hkNext"], ["prev", "hkPrev"], ["stop", "hkStop"], ["volUp", "hkVolUp"], ["volDown", "hkVolDown"], ["like", "hkLike"], ["show", "hkShow"]];
+  const HK_NAMES = { 33: "PgUp", 34: "PgDn", 35: "End", 36: "Home", 37: "←", 38: "↑", 39: "→", 40: "↓", 45: "Ins", 46: "Del", 106: "Num *", 107: "Num +", 109: "Num -", 110: "Num .", 111: "Num /" };
+  function hkKeyName(c) {
+    if (c === 32) return t("spaceKey");
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90)) return String.fromCharCode(c);
+    if (c >= 96 && c <= 105) return "Num " + (c - 96);
+    if (c >= 112 && c <= 135) return "F" + (c - 111);
+    return HK_NAMES[c] || "";
+  }
+  const hkText = k => { const [m, c] = k.split("-").map(Number); return [m & 2 && "Ctrl", m & 1 && "Alt", m & 4 && "Shift", m & 8 && "Win", hkKeyName(c)].filter(Boolean).join(" + "); };
+  const hkMap = () => Object.fromEntries(((S.cfg && S.cfg.hotkeyList) || "").split(",").filter(Boolean).map(x => x.split(":")));
+  function hkSave(map) { post("set:hotkeyList=" + Object.keys(map).map(a => a + ":" + map[a]).join(",")); }
+
+  function renderHotkeys() {
+    const box = $("hotkeys"), map = hkMap(), busy = (S.cfg.hotkeysBusy || "").split(",");
+    box.hidden = !S.cfg.hotkeys;
+    box.innerHTML = `<div class="row muted small"><span>${esc(t("hkHint"))}</span><button class="link" data-hkreset>${esc(t("resetBtn"))}</button></div>` + HOTKEYS.map(([a, name]) => {
+      const rec = S.hkRec === a, key = map[a], bad = !rec && key && busy.includes(a);
+      const msg = rec ? S.hkMsg || t("hkKeys") : bad ? t("hkBusy").replace("{0}", hkText(key)) : "";
+      return `<div class="row hkRow"><span class="lt"><span>${esc(t(name))}</span>${msg ? `<small class="desc${bad || (rec && S.hkMsg) ? " bad" : ""}" role="status">${esc(msg)}</small>` : ""}</span>` +
+        `<span class="rowCtl"><button class="btn ghost hkKey${rec ? " rec" : ""}${bad ? " bad" : ""}" data-hk="${a}" aria-label="${esc(t(name) + ": " + (key ? hkText(key) : t("hkNone")))}">${esc(rec ? t("hkPress") : key ? hkText(key) : t("hkNone"))}</button>` +
+        `<button class="cb sm" data-hkoff="${a}" title="${esc(t("hkClear"))}" aria-label="${esc(t("hkClear") + ": " + t(name))}"${key && !rec ? "" : ' style="visibility:hidden"'}><svg><use href="#i-x"/></svg></button></span></div>`;
+    }).join("");
+  }
+  function hkRecord(a) {   // null: stops recording
+    if (!a && !S.hkRec) return;
+    const last = S.hkRec;
+    S.hkRec = a; S.hkMsg = "";
+    post("hkrec:" + (a ? 1 : 0));
+    renderHotkeys();
+    const b = document.querySelector(`[data-hk="${a || last}"]`);
+    if (b) b.focus({ preventScroll: true });
+  }
+  $("hotkeys").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.hk) hkRecord(b.dataset.hk);
+    else if (b.dataset.hkoff) { const map = hkMap(); delete map[b.dataset.hkoff]; hkSave(map); }
+    else post("set:hotkeyList=default");
+  });
+  document.addEventListener("mousedown", e => { if (S.hkRec && !(e.target.closest && e.target.closest("[data-hk]"))) hkRecord(null); }, true);
+  window.addEventListener("blur", () => hkRecord(null));
+  window.addEventListener("keydown", e => {
+    if (!S.hkRec) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (e.key === "Escape") { hkRecord(null); return; }
+    const c = e.keyCode;
+    if (e.repeat || (c >= 16 && c <= 18) || c === 91 || c === 92) return;   // Shift, Ctrl, Alt, Win: waits for the key
+    const mods = (e.altKey ? 1 : 0) + (e.ctrlKey ? 2 : 0) + (e.shiftKey ? 4 : 0) + (e.metaKey ? 8 : 0);
+    const two = (mods & (mods - 1)) !== 0, fn = c >= 112 && c <= 135;
+    // One modifier alone would take Ctrl + C or Alt + Tab from the other apps; F1 to F24 are fine with one (not Alt + F4)
+    if (!hkKeyName(c) || !(two || (fn && mods && !(mods === 1 && c === 115)))) { S.hkMsg = t("hkBad"); renderHotkeys(); return; }
+    const key = mods + "-" + c, map = hkMap(), a = S.hkRec, other = HOTKEYS.find(x => x[0] !== a && map[x[0]] === key);
+    if (other) { S.hkMsg = t("hkTwice").replace("{0}", hkText(key)).replace("{1}", t(other[1])); renderHotkeys(); return; }
+    map[a] = key;
+    hkRecord(null);
+    hkSave(map);
+  }, true);
+
   const PANES = { queue: "queuePanel", search: "searchPanel", lyrics: "lyricsPanel", eq: "eqPanel", settings: "settingsPanel", help: "helpPanel" };
 
   function setMode(m) {
@@ -1504,22 +1826,26 @@
   }
 
   function renderMode() {
-    document.querySelectorAll(".tb[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === S.mode));
+    document.querySelectorAll(".tb[data-mode]").forEach(b => { b.classList.toggle("on", b.dataset.mode === S.mode); pressed(b, b.dataset.mode === S.mode); });
     for (const k in PANES) $(PANES[k]).hidden = S.mode !== k;
     if (S.mode === "lyrics") ensureLyrics();
     if (S.mode === "queue") { if (S.qTab === "queue" && !S.local) post("cmd:queue"); renderQueuePanel(); }
     if (S.mode === "search") {
-      if (!S.nav.length) setTimeout(() => $("searchInput").focus(), 30);
+      if (!S.nav.length && S.tour == null) setTimeout(() => $("searchInput").focus(), 30);
       if (!S.search.data) loadLibrary();
       renderSearch();
     }
     if (S.mode === "eq") requestAnimationFrame(() => {
       drawCurve();
+      if (S.tour != null) return;                                      // the window keeps its size during the tour
       // ideal height: the window adapts and snaps to it while resizing
       post("ideal:" + Math.ceil($("bar").offsetHeight + $("eqPanel").scrollHeight + 2));
     });
     if (S.mode === "help") renderHelp();
-    if (S.mode === "settings") { post("skins"); renderAccount(); }
+    if (S.mode === "settings") {
+      post("skins"); renderAccount();
+      if (S.upd && S.upd.found && !$("updSet").hidden) $("updSet").scrollIntoView();   // the dot on the button leads here
+    }
   }
 
   // ============================================================ Tracks (for local lists)
@@ -1756,6 +2082,23 @@
     if (label) toast("▶ " + label);
   }
 
+  // The play button of a playlist, album or local list: while that list is the one playing it is lit and pauses / resumes
+  const listId = l => String(l || "").replace(/^VL/, "");
+  const isPlayingList = l => (S.local ? "local:" + S.local.id === l : !!(l && S.st && S.st.hasTrack && listId(S.st.list) === listId(l)));
+  function playListBtn(l, act, small) {
+    const on = isPlayingList(l), d = disp(), pause = on && !!(d && d.playing), text = esc(t(pause ? "pause" : "play"));
+    return `<button class="${small ? "cb sm" : "btn"}${on ? " on" : ""}" data-a="${act}" data-pll="${esc(l || "")}" title="${text}">${svg(pause ? "i-pause" : "i-play")}${small ? "" : `<span>${text}</span>`}</button>`;
+  }
+  function markPlayingList() {
+    document.querySelectorAll("[data-pll]").forEach(b => {
+      const h = document.createElement("div");
+      h.innerHTML = playListBtn(b.dataset.pll, b.dataset.a, b.classList.contains("cb"));
+      if (h.firstChild.outerHTML !== b.outerHTML) b.replaceWith(h.firstChild);
+    });
+  }
+  // Click on one of them: true when that list was already the one playing
+  function pausedList(l) { if (!isPlayingList(l)) return false; playPause(); markPlayingList(); return true; }
+
   // ============================================================ Queue / My lists panel
   function renderQueuePanel() {
     document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === S.qTab));
@@ -1868,7 +2211,7 @@
           <div class="listRow${S.local && S.local.id === l.id ? " playing" : ""}" data-l="${esc(l.id)}">
             ${listCover(l)}
             <span class="tx"><div class="t">${esc(l.name)}</div><div class="s">${esc(songCount(l.items.length))}</div></span>
-            <span class="acts">${upload ? `<button class="cb sm" data-a="upload" title="${esc(t("plUpload"))}">${svg("i-upload")}</button>` : ""}<button class="cb sm" data-a="rename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="delete" title="${esc(t("del"))}">${svg("i-trash")}</button><button class="cb sm" data-a="playList" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+            <span class="acts">${upload ? `<button class="cb sm" data-a="upload" title="${esc(t("plUpload"))}">${svg("i-upload")}</button>` : ""}<button class="cb sm" data-a="rename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="delete" title="${esc(t("del"))}">${svg("i-trash")}</button>${playListBtn("local:" + l.id, "playList", true)}</span>
           </div>`).join("");
   }
   function plSub(l) {
@@ -1880,14 +2223,14 @@
     else if (S.pl.lists && Date.now() - S.pl.at > 60000 && !S.pl.loading) loadPl();   // new playlists made elsewhere
     const lists = S.pl.lists;
     let html = `<div class="paneHead"><span class="withIcon">${svg("i-library")}${esc(t("plMine"))}</span>` +
-      `<span><button class="link" data-a="plNew">${esc("＋ " + t("plNew"))}</button><button class="link" data-a="plRefresh">${esc(t("refresh"))}</button></span></div>`;
+      `<span class="headBtns"><button class="link" data-a="plNew">${esc("＋ " + t("plNew"))}</button><button class="cb sm" data-a="plRefresh" title="${esc(t("refresh"))}" aria-label="${esc(t("refresh"))}"><svg><use href="#i-refresh"/></svg></button></span></div>`;
     if (!lists) html += `<div class="state">${esc(S.pl.error ? t("plError") : t("loadingShort"))}</div>`;
     else if (!lists.length) html += `<div class="state">${esc(t("plEmpty"))}</div>`;
     else html += lists.map(l => `
           <div class="listRow" data-pl="${esc(l.id)}">
             <span class="cover">${l.thumb ? `<img src="${esc(l.thumb)}" alt="">` : svg("i-queue")}</span>
             <span class="tx"><div class="t">${esc(l.title)}</div><div class="s">${esc(plSub(l))}</div></span>
-            <span class="acts"><button class="cb sm" data-a="plRename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="plDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button><button class="cb sm" data-a="plPlay" title="${esc(t("play"))}">${svg("i-play")}</button></span>
+            <span class="acts"><button class="cb sm" data-a="plRename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="plDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button>${playListBtn(l.id, "plPlay", true)}</span>
           </div>`).join("");
     if (S.lists.length) {
       html += `<div class="paneHead sub"><span class="withIcon">${svg("i-pc")}${esc(t("myLists"))}</span></div>` +
@@ -1904,7 +2247,7 @@
       <div class="listHead">
         <button class="cb sm" data-a="plBack" title="${esc(t("back"))}">${svg("i-back")}</button>
         <span class="name">${esc(o.title || "")}</span>
-        <button class="btn" data-a="plPlay">${svg("i-play")}${esc(t("play"))}</button>
+        ${playListBtn(o.id, "plPlay")}
         <button class="link" data-a="plPrivacy" title="${esc(t("plPrivacy"))}">${esc(priv)}</button>
         <button class="cb sm" data-a="plRename" title="${esc(t("rename"))}">${svg("i-edit")}</button>
         <button class="cb sm" data-a="plDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button>
@@ -1958,7 +2301,7 @@
     if (row) {
       const id = row.dataset.pl;
       const title = (S.pl.lists || []).filter(x => x.id === id).map(x => x.title)[0] || "";
-      if (act === "plPlay") playTarget({ l: id }, title);
+      if (act === "plPlay") { if (!pausedList(id)) playTarget({ l: id }, title); }
       else if (act === "plRename") await plRename(id, title);
       else if (act === "plDelete") await plDelete(id, title);
       else { plOpen(id); $("panel").scrollTop = 0; }
@@ -1968,7 +2311,7 @@
     const o = S.pl.openId && S.pl.open;
     if (!o || !signedIn()) return false;
     if (act === "plBack") { S.pl.openId = ""; S.pl.open = null; renderLists(); return true; }
-    if (act === "plPlay") { playTarget({ l: o.id }, o.title); return true; }
+    if (act === "plPlay") { if (!pausedList(o.id)) playTarget({ l: o.id }, o.title); return true; }
     if (act === "plRename") { await plRename(o.id, o.title); return true; }
     if (act === "plPrivacy") {
       const items = [{ label: t("plPrivacy"), flags: "h" }].concat(["PRIVATE", "UNLISTED", "PUBLIC"].map(p => ({ id: p, label: t(PRIV_KEYS[p]), flags: o.privacy === p ? "c" : "" })));
@@ -2036,7 +2379,7 @@
       <div class="listHead">
         <button class="cb sm" data-a="closeList" title="${esc(t("back"))}">${svg("i-back")}</button>
         <span class="name">${esc(open.name)}</span>
-        <button class="btn" data-a="playList">${svg("i-play")}${esc(t("play"))}</button>
+        ${playListBtn("local:" + open.id, "playList")}
         <button class="cb sm" data-a="rename" title="${esc(t("rename"))}">${svg("i-edit")}</button>
         <button class="cb sm" data-a="delete" title="${esc(t("del"))}">${svg("i-trash")}</button>
       </div>` +
@@ -2082,7 +2425,7 @@
     const open = S.openList && findList(S.openList);
     if (act === "new") { const l = await newList([]); if (l) { S.openList = l.id; renderLists(); } return; }
     if (row && !open) {
-      if (act === "playList") localStart(row.dataset.l, 0);
+      if (act === "playList") { if (!pausedList("local:" + row.dataset.l)) localStart(row.dataset.l, 0); }
       else if (act === "rename") localRename(findList(row.dataset.l));
       else if (act === "delete") localDelete(findList(row.dataset.l));
       else { S.openList = row.dataset.l; renderLists(); $("panel").scrollTop = 0; }
@@ -2090,7 +2433,7 @@
     }
     if (!open) return;
     if (act === "closeList") { S.openList = null; renderLists(); return; }
-    if (act === "playList") { localStart(open.id, 0); return; }
+    if (act === "playList") { if (!pausedList("local:" + open.id)) localStart(open.id, 0); return; }
     if (act === "rename") { localRename(open); return; }
     if (act === "delete") { localDelete(open); return; }
     if (!li) return;
@@ -2189,7 +2532,12 @@
     if (S.local && li.dataset.p != null) { S.local.pos = +li.dataset.p; playLocalCurrent(); }
     else if (li.dataset.i != null) { S.seekHold = null; post("cmd:playIndex|" + li.dataset.i); }
   });
-  $("queueRefresh").onclick = () => { if (!S.local) post("cmd:queue"); renderQueue(); };
+  $("queueRefresh").onclick = () => {
+    if (S.local) { renderQueue(); toast(t("tQueue")); return; }
+    S.queueAsked = true; $("queueRefresh").classList.add("busy");
+    post("cmd:queue");
+    setTimeout(() => { if (S.queueAsked) { S.queueAsked = false; $("queueRefresh").classList.remove("busy"); toast(t("searchError")); } }, 8000);
+  };
   $("queueSave").onclick = () => { toast(t("queueSaving")); post("cmd:queueData"); };
   document.querySelectorAll(".tab").forEach(b => { b.onclick = () => { S.qTab = b.dataset.tab; if (S.qTab === "queue" && !S.local) post("cmd:queue"); renderQueuePanel(); }; });
 
@@ -2366,7 +2714,7 @@
     if (h) {
       // Play (shuffle and saving are already in the player), and what can be done with a playlist
       const own = isOwnPage(pg), pl = /^VLPL/.test(pg.id);
-      const btns = h.play ? `<div class="bBtns"><button class="btn" data-a="pagePlay">${svg("i-play")}${esc(t("play"))}</button>` +
+      const btns = h.play ? `<div class="bBtns">${playListBtn(h.play.l, "pagePlay")}` +
         (own ? `<button class="cb sm" data-a="pageRename" title="${esc(t("rename"))}">${svg("i-edit")}</button><button class="cb sm" data-a="pageDelete" title="${esc(t("plDelete"))}">${svg("i-trash")}</button>` : "") +
         (pl ? `<button class="cb sm" data-a="pageShare" title="${esc(t("share"))}">${svg("i-share")}</button>` : "") + `</div>` : "";
       // Pages without a header from YouTube (some upload pages) only get the button
@@ -2481,7 +2829,7 @@
     if (more) { openPage(more.dataset.more); return; }
     const a = e.target.closest("[data-a]");
     const pg = S.nav[S.nav.length - 1];
-    if (a && a.dataset.a === "pagePlay" && pg && pg.data && pg.data.header) { playTarget(pg.data.header.play, pg.data.header.title); return; }
+    if (a && a.dataset.a === "pagePlay" && pg && pg.data && pg.data.header) { if (!pausedList(pg.data.header.play.l)) playTarget(pg.data.header.play, pg.data.header.title); return; }
     if (a && /^page(Rename|Delete|Share)$/.test(a.dataset.a) && pg && pg.data) { pageAction(a.dataset.a, pg); return; }
     const el = e.target.closest("[data-k]");
     if (!el) return;
@@ -2568,30 +2916,45 @@
   }
   let eqTimer = 0;
   function sendEq() { clearTimeout(eqTimer); eqTimer = setTimeout(() => post("set:eq=" + eqString()), 60); }
-  // Presets of the user (saved on this PC) and AUTO: a saved equalizer for a song, album or artist that is
-  // loaded when it plays, and gives way to the user's normal one when something else plays.
+  // Presets of the user (saved on this PC) and AUTO: while it is on, the equalizer set for a song is remembered for
+  // that song (or its album or artist, from the menu) and gives way to the user's normal one when something else plays.
   S.eqUser = store.get("eqUser", []);
   S.eqAutoOn = store.get("eqAutoOn", false);
   S.eqAuto = store.get("eqAuto", {});
-  const presetName = k => EQ_PRESETS[k] ? t("p_" + k) : ((S.eqUser.find(p => p.id === k) || {}).name || t("p_custom"));
-  function fillPresetSelect() {
-    const opt = k => `<option value="${k}">${esc(presetName(k))}</option>`;
-    $("eqPreset").innerHTML = (S.eqUser.length ? `<optgroup label="${esc(t("eqMine"))}">${S.eqUser.map(p => opt(p.id)).join("")}</optgroup><optgroup label="${esc(t("eqBuiltIn"))}">` : "") +
-      Object.keys(EQ_PRESETS).map(opt).join("") + (S.eqUser.length ? "</optgroup>" : "") + opt("custom");
+  // The user's normal equalizer while the one of a song is loaded. Saved, so closing Michiamp then does not lose it.
+  S.eqBase = store.get("eqBase", null);
+  if (S.eqBase) S.eqFrom = "song";
+  const copyEq = e => ({ pre: e.pre, bands: e.bands.slice(), preset: e.preset });
+  const autoActive = () => S.eq.on && S.eqAutoOn;                      // ON rules: with the equalizer off, AUTO and MEM rest
+  function turnEq(on) { S.eq.on = on; autoEq(); sendEq(); }
+  function setEqFrom(f) {
+    if (f && !S.eqFrom) S.eqBase = copyEq(S.eq);
+    if (!f) S.eqBase = null;
+    S.eqFrom = f;
+    store.set("eqBase", S.eqBase);
   }
+  // Every change of the user goes through here. With AUTO on it belongs to the song that is playing (or to its album or
+  // artist, when that is the one loaded); with AUTO or the equalizer off it is the user's normal equalizer.
+  function changeEq(change) {
+    const k = autoKeys(S.st), f = autoActive() && (k[S.eqFrom] ? S.eqFrom : k.song ? "song" : null);
+    setEqFrom(f || null);
+    change();
+    if (f) { S.eqAuto[k[f]] = copyEq(S.eq); store.set("eqAuto", S.eqAuto); }
+    renderEq(); sendEq();
+  }
+  const presetName = k => EQ_PRESETS[k] ? t("p_" + k) : ((S.eqUser.find(p => p.id === k) || {}).name || t("p_custom"));
   function buildEq() {
-    fillPresetSelect();
     const band = (cls, label, i) => `<div class="band ${cls}"><span class="val"></span>
-      <input type="range" min="-12" max="12" step="1" data-b="${i}"><span class="lbl">${label}</span></div>`;
+      <input type="range" min="-12" max="12" step="1" data-b="${i}" aria-label="${label}${i < 0 ? "" : " Hz"}"><span class="lbl">${label}</span></div>`;
     $("eqSliders").innerHTML = band("pre", esc(t("preamp")), -1) + EQ_LABELS.map((l, i) => band("", l, i)).join("");
     $("eqSliders").querySelectorAll("input").forEach(inp => {
       inp.addEventListener("input", () => {
         const i = +inp.dataset.b, v = +inp.value;
-        if (i < 0) S.eq.pre = v; else S.eq.bands[i] = v;
-        S.eq.preset = matchPreset();
-        if (!S.eq.on) S.eq.on = true;
-        S.eqFrom = null;   // a change by hand becomes the user's equalizer
-        renderEq(); sendEq();
+        if (!S.eq.on) turnEq(true);
+        changeEq(() => {
+          if (i < 0) S.eq.pre = v; else S.eq.bands[i] = v;
+          S.eq.preset = matchPreset();
+        });
       });
       inp.addEventListener("dblclick", () => { inp.value = 0; inp.dispatchEvent(new Event("input")); });
     });
@@ -2604,15 +2967,15 @@
     const u = S.eqUser.find(p => same(p.bands) && p.pre === S.eq.pre);
     return u ? u.id : "custom";
   }
-  function applyPreset(k, keepAuto) {
+  function applyPreset(k) {
     const p = EQ_PRESETS[k], u = S.eqUser.find(x => x.id === k);
     if (!p && !u) return;
-    S.eq.bands = (p || u.bands).slice();
-    S.eq.pre = u ? u.pre : -Math.round(Math.max(0, ...p) / 2);   // avoids clipping when bands are boosted
-    S.eq.preset = k;
-    S.eq.on = k !== "flat" || S.eq.on;
-    if (!keepAuto) S.eqFrom = null;
-    renderEq(); sendEq();
+    if (!S.eq.on && k !== "flat") turnEq(true);
+    changeEq(() => {
+      S.eq.bands = (p || u.bands).slice();
+      S.eq.pre = u ? u.pre : -Math.round(Math.max(0, ...p) / 2);   // avoids clipping when bands are boosted
+      S.eq.preset = k;
+    });
   }
   // ---- AUTO: which saved equalizer belongs to the song that is playing (song first, then album, then artist)
   const autoKeys = st => {
@@ -2627,18 +2990,17 @@
   function autoEq() {
     const k = autoKeys(S.st);
     let from = null, saved = null;
-    if (S.eqAutoOn) for (const f of ["song", "album", "artist"]) if (k[f] && S.eqAuto[k[f]]) { from = f; saved = S.eqAuto[k[f]]; break; }
+    if (autoActive()) for (const f of ["song", "album", "artist"]) if (k[f] && S.eqAuto[k[f]]) { from = f; saved = S.eqAuto[k[f]]; break; }
     if (saved) {
-      if (!S.eqFrom) S.eqBase = { on: S.eq.on, pre: S.eq.pre, bands: S.eq.bands.slice(), preset: S.eq.preset };
-      S.eqFrom = from;
-      Object.assign(S.eq, { on: true, pre: saved.pre, bands: saved.bands.slice(), preset: saved.preset || "custom" });
+      setEqFrom(from);
+      Object.assign(S.eq, { pre: saved.pre, bands: saved.bands.slice(), preset: saved.preset || "custom" });
       if (!EQ_PRESETS[S.eq.preset] && !S.eqUser.some(p => p.id === S.eq.preset)) S.eq.preset = matchPreset();
       renderEq(); sendEq();
     } else if (S.eqFrom) {
-      S.eqFrom = null;
-      if (S.eqBase) Object.assign(S.eq, S.eqBase, { bands: S.eqBase.bands.slice() });
+      if (S.eqBase) Object.assign(S.eq, copyEq(S.eqBase));
+      setEqFrom(null);
       renderEq(); sendEq();
-    }
+    } else renderEq();                                                 // MEM depends on the song
   }
   function eqMenu(anchor) {
     const k = autoKeys(S.st), cur = S.eqUser.find(p => p.id === S.eq.preset);
@@ -2654,25 +3016,26 @@
     items.push({ level: 1, id: "new", label: t("eqSaveNew") });
     if (cur) items.push({ level: 1, id: "replace", label: tf("eqReplace", cur.name) });
     items.push({ level: 1, flags: "s", label: "-" }, { level: 1, flags: "h", label: t("eqAutoHead") });
-    [["song", "eqForSong"], ["album", "eqForAlbum"], ["artist", "eqForArtist"]].forEach(([f, key]) => items.push({ level: 1, id: "auto:" + f, label: t(key), flags: k[f] ? "" : "d" }));
-    const autos = ["song", "album", "artist"].filter(f => k[f] && S.eqAuto[k[f]]);
+    [["song", "eqForSong"], ["album", "eqForAlbum"], ["artist", "eqForArtist"]].forEach(([f, key]) => items.push({ level: 1, id: "auto:" + f, label: t(key), flags: k[f] && S.eq.on ? "" : "d" }));
+    const autos = ["song", "album", "artist"].filter(f => k[f] && S.eqAuto[k[f]]), total = Object.keys(S.eqAuto).length;
     items.push({ label: t("eqDelete"), flags: S.eqUser.length || autos.length ? "" : "d" });
     S.eqUser.forEach(p => items.push({ level: 1, id: "del:" + p.id, label: tf("eqDelPreset", p.name) }));
     if (S.eqUser.length && autos.length) items.push({ level: 1, flags: "s", label: "-" });
     autos.forEach(f => items.push({ level: 1, id: "delauto:" + f, label: t(f === "song" ? "eqDelAutoSong" : f === "album" ? "eqDelAutoAlbum" : "eqDelAutoArtist") }));
-    items.push({ flags: "s", label: "-" }, { id: "flat", label: t("eqFlat") });
+    items.push({ flags: "s", label: "-" }, { label: t("eqReset") });
+    items.push({ level: 1, id: "flat", label: t("eqFlat") }, { level: 1, flags: "s", label: "-" });
+    items.push({ level: 1, id: "clearauto", label: tf("eqClearAuto", "", total), flags: total ? "" : "d" });
     nativeMenu(anchor, items, id => eqMenuPick(id, k, cur));
   }
-  const snap = () => ({ pre: S.eq.pre, bands: S.eq.bands.slice(), preset: S.eq.preset });
   async function eqMenuPick(id, k, cur) {
     if (id.indexOf("load:") === 0) { applyPreset(id.slice(5)); return; }
-    if (id === "flat") { applyPreset("flat"); S.eq.pre = 0; renderEq(); sendEq(); return; }
+    if (id === "flat") { applyPreset("flat"); return; }
     if (id === "new") {
       const name = ((await ask(t("eqNamePrompt"), presetName(S.eq.preset) === t("p_custom") ? "" : presetName(S.eq.preset), true)) || "").trim().slice(0, 40);
       if (!name) return;
       const p = { id: "u-" + uid().slice(-8).toLowerCase().replace(/[^a-z0-9]/g, ""), name, pre: S.eq.pre, bands: S.eq.bands.slice() };
       S.eqUser.push(p); store.set("eqUser", S.eqUser);
-      S.eq.preset = p.id; fillPresetSelect(); renderEq(); sendEq(); toast(t("tEqSaved"));
+      S.eq.preset = p.id; renderEq(); sendEq(); toast(t("tEqSaved"));
       return;
     }
     if (id === "replace" && cur) {
@@ -2682,11 +3045,14 @@
     if (id.indexOf("auto:") === 0) {
       const f = id.slice(5);
       if (!k[f]) return;
-      S.eqAuto[k[f]] = snap(); store.set("eqAuto", S.eqAuto);
+      S.eqAuto[k[f]] = copyEq(S.eq);
+      // For the whole album or artist: it replaces the one this song had, which would win over it
+      if (f !== "song") delete S.eqAuto[k.song];
+      if (f === "artist") delete S.eqAuto[k.album];
+      store.set("eqAuto", S.eqAuto);
       if (!S.eqAutoOn) { S.eqAutoOn = true; store.set("eqAutoOn", true); }
-      S.eqBase = S.eqBase || Object.assign({ on: S.eq.on }, snap());
-      S.eqFrom = f;
-      renderEq(); toast(t(f === "song" ? "eqForSong" : f === "album" ? "eqForAlbum" : "eqForArtist") + " ✓");
+      setEqFrom(f);
+      renderEq(); toast(eqScope("eqMem", f));
       return;
     }
     if (id.indexOf("del:") === 0) {
@@ -2694,22 +3060,43 @@
       if (!p || !(await ask(tf("eqDelConfirm", p.name)))) return;
       S.eqUser = S.eqUser.filter(x => x !== p); store.set("eqUser", S.eqUser);
       if (S.eq.preset === p.id) S.eq.preset = matchPreset();
-      fillPresetSelect(); renderEq(); sendEq();
+      renderEq(); sendEq();
       return;
     }
+    if (id === "clearauto") { clearAuto(); return; }
     if (id.indexOf("delauto:") === 0) {
-      const f = id.slice(8);
-      if (k[f]) { delete S.eqAuto[k[f]]; store.set("eqAuto", S.eqAuto); }
-      autoEq();
+      forgetAuto(id.slice(8), k);
     }
+  }
+  const eqScope = (key, f) => t(key + f[0].toUpperCase() + f.slice(1));   // eqMemSong, eqMemAlbum, eqMemArtist...
+  // Deletes what AUTO keeps for this song, album or artist, which goes back to the next one or to the normal equalizer
+  function forgetAuto(f, k) {
+    const key = k[f], old = S.eqAuto[key];
+    if (!old) return;
+    const put = v => { if (v) S.eqAuto[key] = v; else delete S.eqAuto[key]; store.set("eqAuto", S.eqAuto); autoEq(); renderEq(); };
+    put(null);
+    undoable(eqScope("eqGone", f), () => put(old));
+  }
+  // Everything AUTO keeps. The question says how many of each: keys start with s: (song), a: (album) or r: (artist)
+  async function clearAuto() {
+    const keys = Object.keys(S.eqAuto), detail = [["s:", "fSongs"], ["a:", "fAlbums"], ["r:", "fArtists"]]
+      .map(([p, name]) => [t(name), keys.filter(x => x.indexOf(p) === 0).length]).filter(x => x[1]).map(x => x.join(": ")).join(" · ");
+    if (!(await ask(tf("eqClearConfirm", "", keys.length) + "\n" + detail))) return;
+    S.eqAuto = {}; store.set("eqAuto", S.eqAuto);
+    autoEq(); renderEq(); toast(t("eqCleared"));
   }
   function renderEq() {
     setKey($("eqOn"), S.eq.on, false);
-    setKey($("eqAuto"), S.eqAutoOn, false);
+    setKey($("eqAuto"), autoActive(), false);
+    $("eqAuto").setAttribute("aria-disabled", String(!S.eq.on));
+    $("eqAuto").title = t(S.eq.on ? "eqAutoT" : "eqOnFirst");
     $("eqPanel").classList.toggle("off", !S.eq.on);
-    $("eqPreset").value = S.eq.preset;
-    $("eqTag").hidden = !S.eqFrom;
-    if (S.eqFrom) $("eqTag").textContent = t(S.eqFrom === "song" ? "eqTagSong" : S.eqFrom === "album" ? "eqTagAlbum" : "eqTagArtist");
+    // MEM: lit when what plays has its own equalizer
+    const mem = $("eqMem"), can = autoActive() && !!autoKeys(S.st).song;
+    setKey(mem, !!S.eqFrom, false);
+    mem.setAttribute("aria-disabled", String(!can));
+    mem.setAttribute("aria-pressed", String(!!S.eqFrom));
+    mem.title = !autoActive() ? t(S.eq.on ? "eqMemOff" : "eqOnFirst") : S.eqFrom ? eqScope("eqMem", S.eqFrom) + ". " + t("eqMemClick") : t("eqMemSave");
     $("eqSliders").querySelectorAll(".band").forEach(b => {
       const inp = b.querySelector("input"), i = +inp.dataset.b;
       const v = i < 0 ? S.eq.pre : S.eq.bands[i];
@@ -2784,9 +3171,13 @@
     $("queueFilter").placeholder = t("jumpPh");
     renderKeys();
     renderHealth();
+    $("seek").setAttribute("aria-label", t("seekBar")); $("fsSeek").setAttribute("aria-label", t("seekBar"));
+    document.querySelectorAll("#settingsPanel .row select").forEach(el => el.setAttribute("aria-label", el.closest(".row").querySelector(".lt > span").textContent));
+    if (S.upd) onUpdate(S.upd);
     document.querySelectorAll("[data-set]").forEach(el => { el.checked = !!cfg[el.dataset.set]; });
     document.querySelectorAll("[data-sel]").forEach(el => { el.value = String(cfg[el.dataset.sel]); });
     document.querySelectorAll("#themeSeg button").forEach(b => b.classList.toggle("on", b.dataset.theme === cfg.theme));
+    renderHotkeys();
     const ss = $("skinSel");
     ss.innerHTML = `<option value="">${esc(t("skinDefault"))}</option>` +
       (cfg.skins || []).map(s => `<option value="${esc(s.id)}">${esc(s.name)}${s.id.indexOf("user:") === 0 ? " ✎" : ""}</option>`).join("");
@@ -2796,6 +3187,11 @@
     $("instantChk").checked = S.instant;
     $("version").textContent = `${t("versionLabel")} ${String(cfg.version || "").split("+")[0]}`;
     if (skinChanged) applySkin(cfg.skin);
+    // The tour, only the first time ever: whoever already used Michiamp finds it in Settings
+    if (first && !store.get("tour", 0)) {
+      if (USED_BEFORE) store.set("tour", 1); else setTimeout(startTour, 700);
+    }
+    if (S.resetPending) { S.eqAutoOn = false; store.set("eqAutoOn", false); setEqFrom(null); }   // what AUTO saved is kept
     if (first || S.resetPending) parseEq(cfg.eq);
     if (S.resetPending) { S.resetPending = false; updateMarquee(); toast(t("resetDone")); }
     setTimeout(sendColors, 250);
@@ -2834,11 +3230,13 @@
     if (st.hasTrack) S.prev = null;
     if (st.videoId !== prevId) {
       S.videoHidden = false;
-      autoEq();
       if (S.mode === "search") markPlaying();
       if (S.mode === "lyrics") ensureLyrics();
       if (S.mode === "queue" && !S.local) post("cmd:queue");
     }
+    // Another song, or its album and artist, which can arrive a moment later
+    const eqKeys = Object.values(autoKeys(st)).join("|");
+    if (eqKeys && eqKeys !== S.eqKeys) { S.eqKeys = eqKeys; autoEq(); }
     // If another song starts outside Michiamp while a local list is active, leave list mode.
     if (S.local && st.hasTrack && st.playing && st.videoId) {
       const it = localItem();
@@ -2882,6 +3280,9 @@
       case "prev": doPrev(); break;
       case "stop": doStop(); break;
       case "pause": if (S.st && S.st.playing) playPause(); break;
+      case "volUp": setVol(curVol() + 5, true); break;
+      case "volDown": setVol(curVol() - 5, true); break;
+      case "like": toggleLike(); break;
     }
   }
 
@@ -2893,11 +3294,13 @@
       if (k === "V") { onVizData(body); return; }
       if (k === "W") {
         S.fs = body[0] === "1"; S.fsKind = S.fs ? (body[1] === "z" ? "viz" : "video") : "";
-        renderFsViz(); updateViz();
+        renderFsViz(); updateViz(); renderUpdate();
+        if (S.fsKind === "viz" && !store.get("fsTour", 0)) setTimeout(startFsTour, 1200);
         S.fsPending = true; setTimeout(signalFsReady, 350);
         return;
       }
-      if (k === "m") { S.mini = body === "1"; document.body.classList.toggle("mini", S.mini); hideMenubar(); updateMarquee(); requestAnimationFrame(sendArt); return; }
+      if (k === "m" || k === "W") endTour();
+      if (k === "m") { S.mini = body === "1"; document.body.classList.toggle("mini", S.mini); renderUpdate(); hideMenubar(); updateMarquee(); requestAnimationFrame(sendArt); return; }
       if (k === "O") { onMenuPick(body); return; }
       if (k === "Z") { onPromptResult(body); return; }
       if (k === "I") return;
@@ -2916,11 +3319,15 @@
       switch (k) {
         case "S": onState(d); break;
         case "h": onHealth(d); break;
+        case "u": onUpdate(d); break;
         case "P": S.prev = d; restoreLocal(); renderMeta(); break;
         case "C": onConfig(d); break;
         case "M": S.lists = cleanLists(d); restoreLocal(); if (S.mode === "queue") renderQueuePanel(); break;
         case "L": if (d.videoId === S.lyrics.id) { S.lyrics.loading = false; S.lyrics.data = d; if (S.mode === "lyrics") renderLyrics(); } break;
-        case "Q": S.queue.items = d; if (S.mode === "queue" && !S.local) renderQueue(); break;
+        case "Q":
+          S.queue.items = d; if (S.mode === "queue" && !S.local) renderQueue();
+          if (S.queueAsked) { S.queueAsked = false; setTimeout(() => $("queueRefresh").classList.remove("busy"), 500); toast(t("tQueue")); }
+          break;
         case "H": if (d.query === S.search.query && (d.filter || "") === S.search.filter) { S.search.loading = false; S.search.data = d; if (S.mode === "search") renderSearch(); } break;
         case "Y": {
           const k = d.kind || "playlists";
@@ -3024,12 +3431,14 @@
     renderMeta();
   }
   // LED key state (shuffle, repeat); the light blinks once when it changes
+  const pressed = (el, on) => el.setAttribute("aria-pressed", String(!!on));   // for screen readers
   function setKey(el, on, one) {
     const was = el.className;
     el.classList.toggle("on", !!on);
     el.classList.toggle("one", !!one);
     if (was !== el.className && el.dataset.ready) blinkKey(el);
     el.dataset.ready = "1";
+    pressed(el, on || one);
   }
   function blinkKey(el) { el.classList.remove("blink"); void el.offsetWidth; el.classList.add("blink"); }
   function toggleMute() {
@@ -3126,8 +3535,11 @@
   }, { passive: false });
 
   // Equalizer
-  $("eqOn").onclick = () => { S.eq.on = !S.eq.on; renderEq(); sendEq(); };
-  $("eqAuto").onclick = () => { S.eqAutoOn = !S.eqAutoOn; store.set("eqAutoOn", S.eqAutoOn); autoEq(); renderEq(); };
+  $("eqOn").onclick = () => turnEq(!S.eq.on);
+  $("eqAuto").onclick = () => {
+    if (!S.eq.on) { toast(t("eqOnFirst")); return; }
+    S.eqAutoOn = !S.eqAutoOn; store.set("eqAutoOn", S.eqAutoOn); autoEq();
+  };
   $("eqPresets").onclick = e => eqMenu(e.currentTarget);
   function balText(v) { return v === 0 ? t("balCenter") : (v < 0 ? "L " + (-v) : "R " + v); }
   function renderBal() {
@@ -3157,7 +3569,6 @@
     setBal(+$("balance").value + (e.deltaY < 0 ? 1 : -1));
   }, { passive: false });
   $("balance").addEventListener("dblclick", e => { e.target.value = 0; e.target.dispatchEvent(new Event("input")); });
-  $("eqPreset").addEventListener("change", e => applyPreset(e.target.value));
 
   // Settings
   document.querySelectorAll("[data-set]").forEach(el => {
@@ -3182,6 +3593,12 @@
     S.resetPending = true;
     post("reset");
   };
+  $("eqMem").onclick = () => {
+    const k = autoKeys(S.st);
+    if (!autoActive()) toast(t(S.eq.on ? "eqMemOff" : "eqOnFirst"));
+    else if (S.eqFrom) forgetAuto(S.eqFrom, k);
+    else if (k.song) eqMenuPick("auto:song", k);
+  };
   $("quitBtn").onclick = () => post("quit");
 
   $("artImg").addEventListener("load", e => e.target.classList.add("on"));
@@ -3192,12 +3609,12 @@
     S.fsPending = false;
     requestAnimationFrame(() => requestAnimationFrame(() => post("fsready")));
   }
-  window.addEventListener("resize", () => { fitCtrl(); updateMarquee(); drawCurve(); sendArt(); sizeFsCanvas(); signalFsReady(); });
+  window.addEventListener("resize", () => { fitCtrl(); renderUpdate(); updateMarquee(); drawCurve(); sendArt(); sizeFsCanvas(); signalFsReady(); });
   let fsIdle = 0;
   function fsIdleLater() {
     clearTimeout(fsIdle);
     fsIdle = setTimeout(function hide() {
-      if (S.fxOpen || $("fsCtl").matches(":hover")) { fsIdle = setTimeout(hide, 800); return; }   // do not hide while in use
+      if (S.fxOpen || S.tour != null || $("fsCtl").matches(":hover")) { fsIdle = setTimeout(hide, 800); return; }   // do not hide while in use
       $("fsViz").classList.add("idle");
     }, 2200);
   }

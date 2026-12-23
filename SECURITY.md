@@ -8,3 +8,5 @@ You will get an answer as soon as possible, and a fix will be released before th
 
 Official downloads only come from https://github.com/bergoblin/michiamp/releases.
 Always check the SHA-256 published with each release.
+
+Updates installed from the app are signed (ECDSA P-256). Michiamp only runs an installer whose signature and SHA-256 match a public key in `src/UpdateKey.cs`; the private keys are not on GitHub.

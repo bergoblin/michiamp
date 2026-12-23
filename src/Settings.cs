@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 namespace Michiamp
 {
-    /// <summary>Simple settings stored in %APPDATA%\Michiamp\settings.ini</summary>
+    /// <summary>Simple settings stored in %APPDATA%\Michiamp\settings.ini (Store version: see StoreApp.DataFolder)</summary>
     internal sealed class Settings
     {
         public const string DefaultEq = "0|0|0,0,0,0,0,0,0,0,0,0|flat";
@@ -24,7 +24,16 @@ namespace Michiamp
         public bool TrayHintShown = false;
         public bool Resume = true;           // on startup, continue where playback left off
         public bool MediaKeys = true;        // global media keys
+        public bool Hotkeys = false;         // global shortcuts chosen by the user
+        public const string DefaultHotkeyList = "playPause:3-80,next:3-39,prev:3-37,stop:3-35,volUp:3-38,volDown:3-40,like:3-76,show:3-77";
+        public string HotkeyList = DefaultHotkeyList;   // action:modifiers-key (modifiers: 1 Alt, 2 Ctrl, 4 Shift, 8 Win)
         public string VideoQuality = "auto";
+        public static readonly string[] UpdateTimes = { "daily", "weekly", "monthly", "never" };
+        public string Updates = "daily";     // how often it looks for a new version
+        public DateTime UpdateLast = DateTime.MinValue;   // last time it did (UTC)
+        public string UpdateFound = "";      // newer version available
+        public string UpdateSeen = "";       // version whose notice was already shown in the window
+        public string UpdateTold = "";       // version already told with a Windows notification
         public string Eq = DefaultEq;        // on|preamp|10 bands|preset
         public double Zoom = 1.0;            // interface size: 1, 1.25, 1.5, 2
         public static readonly double[] Zooms = { 1.0, 1.25, 1.5, 2.0 };
@@ -43,7 +52,7 @@ namespace Michiamp
 
         public static string Folder
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Michiamp"); }
+            get { return StoreApp.DataFolder(true); }
         }
 
         public static string ThemesFolder
@@ -70,6 +79,10 @@ namespace Michiamp
         private static readonly Regex EqRx = new Regex(@"^[01]\|-?\d+(\.\d+)?\|(-?\d+(\.\d+)?,){9}-?\d+(\.\d+)?\|[a-z0-9_-]{0,24}$");
         private static readonly Regex SkinRx = new Regex(@"^((builtin|user):[^\\/:*?""<>|]+\.css)?$");
 
+        private static readonly Regex VersionRx = new Regex(@"^\d{1,4}(\.\d{1,4}){2,3}$");
+        private static readonly Regex HotkeysRx = new Regex(@"^([a-zA-Z]{2,12}:\d{1,2}-\d{1,3}(,(?!$)|$)){0,16}$");
+
+        public static bool IsValidHotkeys(string v) { return v != null && HotkeysRx.IsMatch(v); }
         public static bool IsValidEq(string v) { return v != null && EqRx.IsMatch(v); }
         public static bool IsValidSkin(string v) { return v != null && SkinRx.IsMatch(v); }
         public static bool IsValidId(string v) { return v != null && IdRx.IsMatch(v); }
@@ -100,12 +113,20 @@ namespace Michiamp
                 s.TrayHintShown = ReadBool(d, "trayHintShown", s.TrayHintShown);
                 s.Resume = ReadBool(d, "resume", s.Resume);
                 s.MediaKeys = ReadBool(d, "mediaKeys", s.MediaKeys);
+                s.Hotkeys = ReadBool(d, "hotkeys", s.Hotkeys);
+                if (d.TryGetValue("hotkeyList", out v) && IsValidHotkeys(v)) s.HotkeyList = v;
                 s.X = ReadInt(d, "x", s.X);
                 s.Y = ReadInt(d, "y", s.Y);
                 s.Width = Math.Max(460, ReadInt(d, "width", s.Width));
                 s.ExpandedHeight = Math.Max(320, ReadInt(d, "expandedHeight", s.ExpandedHeight));
                 if (d.TryGetValue("lastVideoId", out v) && IsValidId(v)) s.LastVideoId = v;
                 if (d.TryGetValue("lastList", out v) && IsValidId(v)) s.LastList = v;
+                if (d.TryGetValue("updates", out v) && Array.IndexOf(UpdateTimes, v) >= 0) s.Updates = v;
+                if (d.TryGetValue("updateFound", out v) && VersionRx.IsMatch(v)) s.UpdateFound = v;
+                if (d.TryGetValue("updateSeen", out v) && VersionRx.IsMatch(v)) s.UpdateSeen = v;
+                if (d.TryGetValue("updateTold", out v) && VersionRx.IsMatch(v)) s.UpdateTold = v;
+                DateTime last;
+                if (d.TryGetValue("updateLast", out v) && DateTime.TryParseExact(v, "s", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out last)) s.UpdateLast = last;
                 double z;
                 if (d.TryGetValue("zoom", out v) && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out z) && Array.IndexOf(Zooms, z) >= 0) s.Zoom = z;
                 double t;
@@ -144,9 +165,16 @@ namespace Michiamp
                     "trayHintShown=" + B(TrayHintShown),
                     "resume=" + B(Resume),
                     "mediaKeys=" + B(MediaKeys),
+                    "hotkeys=" + B(Hotkeys),
+                    "hotkeyList=" + HotkeyList,
                     "minimizeToTray=" + B(MinimizeToTray),
                     "balance=" + Balance.ToString(ci),
                     "videoQuality=" + VideoQuality,
+                    "updates=" + Updates,
+                    "updateLast=" + UpdateLast.ToString("s", ci),
+                    "updateFound=" + UpdateFound,
+                    "updateSeen=" + UpdateSeen,
+                    "updateTold=" + UpdateTold,
                     "eq=" + Eq,
                     "zoom=" + Zoom.ToString("0.##", ci),
                     "x=" + X.ToString(ci),
@@ -246,12 +274,13 @@ namespace Michiamp
             return Regex.Replace(css, @"\s+", "");
         }
 
-        // ---- Start with Windows (registry HKCU\...\Run) ----
+        // ---- Start with Windows (registry HKCU\...\Run; the Store version uses a startup task) ----
 
         public static bool AutoStart
         {
             get
             {
+                if (StoreApp.IsPackaged) return StoreApp.AutoStart;
                 try
                 {
                     using (var k = Registry.CurrentUser.OpenSubKey(RunKey, false))
@@ -261,6 +290,7 @@ namespace Michiamp
             }
             set
             {
+                if (StoreApp.IsPackaged) { StoreApp.AutoStart = value; return; }
                 try
                 {
                     using (var k = Registry.CurrentUser.CreateSubKey(RunKey))

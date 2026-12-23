@@ -32,6 +32,10 @@
 #prog .time { color: #0d2440; opacity: .85; }
 .tb, .cb, .cb.sm { color: #12304f; }
 .tb:hover, .cb:hover { background: rgba(255,255,255,.45); color: #0d2440; }
+#bar { --on: #fff; }
+#ctrl .key { color: #12304f; }
+#ctrl .key:hover { background: rgba(255,255,255,.45); }
+#ctrl .key.on, #ctrl .key.one, .rate .cb.sm.on { filter: drop-shadow(0 0 1px #0b3f80) drop-shadow(0 0 3px #0b5fc0); }
 .tb.on { color: #0b4a8a; background: rgba(255,255,255,.55); }
 .cb.play {
   background: radial-gradient(ellipse 60% 34% at 50% 18%, rgba(255,255,255,.6), transparent 70%), radial-gradient(circle at 50% 70%, #6fd0ff, #1f6fc0 62%, #0d3f80);

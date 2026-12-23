@@ -19,7 +19,6 @@ part of Windows and is not distributed with Michiamp).
 
 ## .NET
 Michiamp is built on .NET (MIT License) - https://github.com/dotnet/runtime
-The share window of Windows is reached through C#/WinRT (MIT License) - https://github.com/microsoft/CsWinRT
 
 ## Trademarks
 YouTube and YouTube Music are trademarks of Google LLC. Michiamp is an independent, unofficial project and
@@ -30,3 +29,9 @@ Theme names and styles are original and only "inspired by" the look of other sof
 The Windows installer (`Michiamp-<version>-setup.exe`) is built with Inno Setup by Jordan Russell and Martijn Laan.
 - Source: https://jrsoftware.org/isinfo.php
 - License: Inno Setup License (zlib-style).
+
+## Moon
+
+The moon of the Stargazing cat (`src/web/img/moon.webp`) is made from the CGI Moon Kit, with images of the Lunar Reconnaissance Orbiter (LROC).
+Credit: NASA's Scientific Visualization Studio - https://svs.gsfc.nasa.gov/4720
+NASA does not endorse Michiamp.

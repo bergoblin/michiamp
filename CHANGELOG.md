@@ -2,6 +2,46 @@
 
 All notable changes to Michiamp are documented here. The project follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.5] - 2026-12-22
+
+### Added
+- Updates: Michiamp looks for new versions on GitHub (every day, week, month or never; Settings → Updates) and says it once, in the line of the artist. One click downloads and installs it, and the same song goes on. Nothing is installed without asking, and only if it is signed with the key of the project. In the tray, a Windows notification says it once per version.
+- Package for the Microsoft Store: it installs without the SmartScreen warning and updates by itself. The first time, it brings the settings, local lists and themes of the installed version; you sign in again.
+- A guided tour the first time Michiamp opens: a balloon next to each group of controls, and the functions that are easy to miss. It can be seen again from Settings. The first time a visualizer opens in full screen, three more balloons explain it.
+- Two themes: Michiamp (the cat's colors, with ears on the artwork and paws on the sliders) and Voxel (a world of cubes).
+- Stargazing cat: the moon is the real one, from the map of NASA, with the phase it has tonight (worked out from the date of the PC). It no longer goes through a whole month in each song. The cat is smaller, so the sky feels bigger.
+- Stargazing cat: the giant planet turns, once every 4 hours, and shows its storms little by little; the sky has real constellations (the Southern Cross, and Orion or Scorpius for each song), and satellites are dark dots when they cross the bright side of the moon.
+- Global shortcuts: play, next, volume, like and more from any app, with the combinations you choose (Help → Keyboard shortcuts, or F1; off by default). It tells you when another app already uses one.
+- The play button of a playlist, album or local list is lit while that list is playing, and pauses and resumes it.
+- Equalizer: MEM, a button next to AUTO. Its light tells that the song (or its album or artist) has its own equalizer; pressing it saves or removes it, with Undo. Presets → Reset can delete everything saved with AUTO.
+- Uninstaller: a window to choose what to remove: only the app, or also its sign-in and temporary files, its settings, or the local lists. Shortcuts, the "start with Windows" entries and temporary files of the app are always removed.
+- Installer: it says when Michiamp is already installed, and from which version to which it goes.
+- Installer: a short first page about Michiamp, in your language, instead of the whole license, which is installed with the app.
+- Installer: if an earlier uninstall kept the data, it offers a clean install.
+
+### Changed
+- Equalizer, AUTO: while it is on, what you set belongs to the song that is playing and is loaded when it plays again; other songs keep your normal equalizer. AUTO and MEM only work with the equalizer on (ON). From the Presets menu it can also be saved for the album or the artist.
+- Equalizer: the presets are loaded, saved and deleted from one place, the Presets menu; the list next to AUTO is gone.
+- Queue: saving it as a playlist and refreshing it are now icons, and Refresh turns while it reads the queue.
+- Player bar and full screen: shuffle, repeat, like and dislike are loose icons like the rest, in the color of the theme when they are on. In Retro 98 and Blue Sky all the buttons of the bar are flat.
+- Clicking the title to make it scroll shows only the name of the song.
+- Built on .NET 10, which keeps receiving security updates (.NET 8 no longer does). There is still nothing else to install.
+
+### Fixed
+- Restore defaults: AUTO is turned off too, and the old equalizer no longer comes back with the next song.
+- Questions: a long text could be cut off.
+- With several Google accounts signed in, or a channel of an account, the library and playlists are now those of the one in use.
+- Search, library and queue no longer wait forever when YouTube Music does not answer.
+- Diagnostics file: email addresses are hidden.
+- Screen readers: the position bar, the equalizer, the lists of Settings and the buttons that stay pressed now say what they are.
+- If a part of WebView2 (the engine that shows YouTube Music and the interface) closes unexpectedly, Michiamp starts it again by itself and goes on with the same song. The same if Windows takes the audio away for a moment, which could leave the song frozen.
+- Equalizer, AUTO: closing Michiamp during a song with its own equalizer made it the normal one for all the songs.
+- Like and dislike: the button could stay unlit however many times it was pressed, until the song changed.
+- Queue, Refresh: it now shows that the queue was read again.
+
+### Removed
+- Leftovers of features that no longer exist, and three documentation files that were installed with the app.
+
 ## [0.9.4] - 2026-12-21
 
 ### Added

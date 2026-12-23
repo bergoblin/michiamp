@@ -27,7 +27,8 @@ namespace Michiamp
                     return;
                 }
 
-                bool startHidden = Array.Exists(args, a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
+                bool startHidden = Array.Exists(args, a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase)) || StoreApp.StartedByWindows();
+                StoreApp.BringSettings();
 
 #if !MONO_CHECK
                 Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -35,7 +36,7 @@ namespace Michiamp
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
-                var form = new MainForm(startHidden);
+                var form = new MainForm(startHidden, args);
 
                 using (var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName))
                 {

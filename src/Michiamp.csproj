@@ -2,9 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <!-- The Windows version in the target gives access to its share window; the app still runs on Windows 10 1809 or later -->
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -12,7 +10,7 @@
     <RootNamespace>Michiamp</RootNamespace>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.9.4</Version>
+    <Version>0.9.5</Version>
     <Product>Michiamp</Product>
     <Company>Bergoblin</Company>
     <!-- Fast startup -->
@@ -34,5 +32,12 @@
     <!-- Also embedded in the exe: the tray and window icons load it from here (works in single-file builds) -->
     <EmbeddedResource Include="Assets\app.ico" LogicalName="Michiamp.app.ico" />
   </ItemGroup>
+
+  <!-- The WebView2 package also brings its WPF control. Michiamp uses Windows Forms, so it stays out of the app -->
+  <Target Name="WithoutWpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
 
 </Project>

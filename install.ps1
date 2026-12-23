@@ -1,10 +1,10 @@
 ﻿# Michiamp - installs for the current user (no administrator rights needed).
 #   Release package: copies the ready-made app from the "app" folder next to this script.
-#   Source checkout: builds the app from "src" first (installs the .NET 8 SDK if needed).
+#   Source checkout: builds the app from "src" first (installs the .NET 10 SDK if needed).
 #   Install / update:  Install.cmd
 #   Uninstall:         Settings > Apps > Michiamp > Uninstall
-#                      (or: install.cmd -Uninstall)
-param([switch]$Uninstall)
+#                      (or: install.cmd -Uninstall; add -DeleteData to delete your data without asking)
+param([switch]$Uninstall, [switch]$DeleteData)
 
 $ErrorActionPreference = 'Stop'
 $AppName    = 'Michiamp'
@@ -15,19 +15,42 @@ $UninstKey  = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$AppNam
 $RunKey     = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 
 function Stop-App {
-    Get-Process -Name $AppName -ErrorAction SilentlyContinue | Stop-Process -Force
+    # /T: with the web views it opened
+    if (Get-Process -Name $AppName -ErrorAction SilentlyContinue) { & "$env:WINDIR\System32\taskkill.exe" /IM "$AppName.exe" /T /F | Out-Null }
     Start-Sleep -Milliseconds 700
 }
 
+# Deletes a folder; the web views may need a few seconds to let go of their files after they close
+function Remove-Folder($path) {
+    for ($i = 0; $i -lt 20 -and (Test-Path $path); $i++) {
+        Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $path) { Start-Sleep -Milliseconds 500 }
+    }
+}
+
 if ($Uninstall) {
+    if (-not $DeleteData) {
+        Write-Host "Do you also want to delete your Michiamp data on this PC?"
+        Write-Host "(Google session and cookies, cache, last song, settings, equalizers, local lists and themes)"
+        try { $DeleteData = (Read-Host "Type Y to delete everything, or press Enter to keep it") -match '^\s*y' } catch { }
+    }
     Stop-App
     Remove-ItemProperty -Path $RunKey -Name $AppName -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $RunKey.Replace('\Run', '\Explorer\StartupApproved\Run') -Name $AppName -ErrorAction SilentlyContinue
     Remove-Item $Shortcut -Force -ErrorAction SilentlyContinue
     Remove-Item $DeskLnk -Force -ErrorAction SilentlyContinue
     Remove-Item $UninstKey -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item $InstallDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Folder $InstallDir
+    Remove-Folder (Join-Path $env:TEMP ".net\$AppName")
     Write-Host "Michiamp uninstalled."
-    Write-Host "Your session and settings remain in $env:LOCALAPPDATA\Michiamp and $env:APPDATA\Michiamp (you can delete them)."
+    if ($DeleteData) {
+        Remove-Folder (Join-Path $env:LOCALAPPDATA $AppName)
+        Remove-Folder (Join-Path $env:APPDATA $AppName)
+        Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) "$AppName-diagnostics.txt") -Force -ErrorAction SilentlyContinue
+        Write-Host "Your data was deleted."
+    } else {
+        Write-Host "Your data remains in $env:LOCALAPPDATA\Michiamp and $env:APPDATA\Michiamp (you can delete it)."
+    }
     return
 }
 
@@ -44,15 +67,15 @@ $env:DOTNET_NOLOGO = '1'
 if ($UsePrebuilt) {
     $Out = $Prebuilt
 } else {
-    # 1) .NET SDK (8 or later)
+    # 1) .NET SDK (10 or later)
     $hasSdk = $false
     try {
         $sdks = & dotnet --list-sdks 2>$null
-        if ($sdks | Where-Object { $_ -match '^(8|9|1\d)\.' }) { $hasSdk = $true }
+        if ($sdks | Where-Object { $_ -match '^[1-9]\d\.' }) { $hasSdk = $true }
     } catch { }
     if (-not $hasSdk) {
-        Write-Host "Installing the .NET 8 SDK with winget (first time only)..." -ForegroundColor Cyan
-        winget install --id Microsoft.DotNet.SDK.8 -e --accept-source-agreements --accept-package-agreements
+        Write-Host "Installing the .NET 10 SDK with winget (first time only)..." -ForegroundColor Cyan
+        winget install --id Microsoft.DotNet.SDK.10 -e --accept-source-agreements --accept-package-agreements
         $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
     }
 

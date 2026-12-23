@@ -27,13 +27,18 @@ body { font-size: 12px; }
   color: #fff;
 }
 #titleBox { font-weight: 700; font-size: 15px; letter-spacing: .01em; text-shadow: 1px 1px 0 #0b2a8f; }
+#sub .link { color: #fff; text-decoration: underline; }
+.tb.dot { --dot: #a6f56a; }
 #sub, #sub .lnk, #subText, #sub .muted { color: #d9e6ff; }
 #prog .time { color: #fff; opacity: 1; text-shadow: 1px 1px 0 #0b2a8f; }
 #art { border: 1px solid #002a8a; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
-/* Bar buttons styled like title bar buttons */
-.tb { border: 1px solid #fff; border-radius: 3px; background: linear-gradient(#3d8bff, #1f5be0 60%, #1f50cf); color: #fff; box-shadow: inset 0 0 1px rgba(0,0,0,.35); }
-.tb:hover { background: linear-gradient(#5ea0ff, #2f6ef0 60%, #2a60e0); color: #fff; }
-.tb.on { background: linear-gradient(#1a46b8, #2a62e0); color: #fff; }
+/* What is on takes the light green of the progress bar */
+#bar { --on: #a6f56a; }
+.tb { color: #fff; }
+.tb:hover { background: rgba(255,255,255,.18); color: #fff; }
+.tb.on { background: rgba(255,255,255,.2); color: #a6f56a; }
+#ctrl .key { color: #fff; }
+#ctrl .key:hover { background: rgba(255,255,255,.18); }
 .tsep { background: rgba(255,255,255,.35); }
 .cb, .cb.sm { color: #fff; }
 .cb:hover { background: rgba(255,255,255,.18); color: #fff; }

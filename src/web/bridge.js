@@ -88,10 +88,11 @@
     if (resumeAt != null && !userIntent) {
       let t = resumeAt;
       resumeAt = null;
-      v.pause();
+      const goOn = params.has("mb_play");                           // the page closed by itself while it was playing
+      if (!goOn) v.pause();
       if (v.duration && t > v.duration - 5) t = 0;
       setTimeout(() => seekTo(t), 80);
-      setTimeout(() => {
+      if (!goOn) setTimeout(() => {
         if (!v.paused && !userIntent) { try { player().pauseVideo(); } catch (err) { v.pause(); } }
       }, 700);
     }
@@ -99,6 +100,15 @@
     if (eq.on || vizOn || balance) ensureGraph();
     applyQuality();
   }, true);
+
+  // After a failure the song goes on by itself; if YouTube does not start it, it is asked to
+  if (params.has("mb_play")) {
+    let n = 0;
+    const wait = setInterval(() => {
+      if (resumeAt == null || userIntent || ++n > 30) { clearInterval(wait); return; }
+      if (n > 4) try { player().playVideo(); } catch (e) { }
+    }, 1000);
+  }
 
   // ------------------------------------------------------------ Styles
   // mb-solo: only the video is visible (thumbnail or full screen). mb-full adds the full screen controls.
@@ -523,6 +533,7 @@
     try {
       if (!actx) {
         actx = new AudioContext({ latencyHint: "playback" });
+        actx.onstatechange = keepAudio;
         preGain = actx.createGain();
         filters = EQ_FREQ.map((f, i) => {
           const b = actx.createBiquadFilter();
@@ -556,6 +567,26 @@
       return false;
     }
   }
+
+  // Windows can take the audio away for a moment (its process closed, a device was unplugged) and the equalizer stops
+  // with the song frozen: it is started again while the song should be playing
+  let audioTries = 0;
+  function keepAudio() {
+    if (actx.state === "running") { audioTries = 0; return; }
+    setTimeout(() => {
+      const v = video();
+      if (actx.state === "running" || !v || v.paused) return;
+      if (++audioTries > 8) { audioTries = 0; post("!"); return; }
+      actx.resume().catch(() => { });
+      keepAudio();
+    }, 500);
+  }
+  // Without the equalizer it is the song itself that fails. YouTube gets some seconds to load it again on its own
+  document.addEventListener("error", e => {
+    const v = e.target;
+    if (!(v instanceof HTMLMediaElement) || v.paused || !v.error || !/AUDIO_RENDERER/.test(v.error.message)) return;
+    setTimeout(() => { if (v.error && v === video()) post("!"); }, 3000);
+  }, true);
 
   function applyEq() {
     if (!actx) return;
@@ -906,26 +937,29 @@
     const all = qa("ytmusic-player-bar ytmusic-like-button-renderer");
     return all.find(e => e.hasAttribute("like-status")) || all[0] || q("ytmusic-like-button-renderer[like-status]") || null;
   }
-  // Like / dislike: YouTube's own button, or as a backup its like service. Pressing the active one clears it.
-  async function rate(kind) {
-    const lb = likeRenderer();
-    const sel = kind === "LIKE"
-      ? ["#button-shape-like button", "button.like, .like button, .like", "#button-shape-like"]
-      : ["#button-shape-dislike button", "button.dislike, .dislike button, .dislike", "#button-shape-dislike"];
-    let b = null;
-    for (const s of sel) { b = lb && lb.querySelector(s); if (b) break; }
-    const id = currentId();
-    // (a song whose like was changed here, not with that button, goes on with the service: the button does not know)
-    if (b && altLike[id] == null) { b.click(); mark("like", "ok"); return; }
+  // Like / dislike: YouTube Music's like service, or as a backup its own button. Pressing the active one clears it.
+  // The button is the backup because in the hidden page it can go on showing the old state after a click: the like was
+  // saved but not seen, and the next clicks took it away and gave it again. altLike keeps what was chosen here.
+  let rateLast = Promise.resolve();
+  function rate(kind) {
+    const id = currentId(), lb = likeRenderer();
     if (!id) return;
-    const now = altLike[id] != null ? altLike[id] : ((lb && lb.getAttribute("like-status")) || "INDIFFERENT");
+    const was = altLike[id], now = was != null ? was : ((lb && lb.getAttribute("like-status")) || "INDIFFERENT");
     const next = now === kind ? "INDIFFERENT" : kind;
-    try {
-      await innertube(next === "LIKE" ? "like/like" : next === "DISLIKE" ? "like/dislike" : "like/removelike", { target: { videoId: id } }, true);
-      altLike[id] = next;
-      mark("like", "alt");
-    } catch (e) { mark("like", "fail"); }
+    altLike[id] = next;                                                // seen at once, before YouTube answers
     report();
+    rateLast = rateLast.then(async () => {                             // one after another: the last click is the one that stays
+      if (altLike[id] !== next) return;                                // changed again meanwhile
+      try {
+        await innertube(next === "LIKE" ? "like/like" : next === "DISLIKE" ? "like/dislike" : "like/removelike", { target: { videoId: id } }, true);
+        mark("like", "ok");
+      } catch (e) {
+        const el = likeRenderer(), b = el && el.querySelector(kind === "LIKE" ? "#button-shape-like button, button.like, .like button" : "#button-shape-dislike button, button.dislike, .dislike button");
+        if (altLike[id] === next) { if (was == null) delete altLike[id]; else altLike[id] = was; }
+        if (b && currentId() === id) { b.click(); mark("like", "alt"); } else mark("like", "fail");
+        report();
+      }
+    });
   }
 
   // Song / video switch: one click on YouTube's own button (a second click would switch back).
@@ -1072,12 +1106,18 @@
     const headers = { "Content-Type": "application/json" };
     if (auth) {
       const a = await authHeader();
-      if (a) { headers.Authorization = a; headers["X-Origin"] = location.origin; headers["X-Goog-AuthUser"] = "0"; }
+      if (a) {
+        // The account the page is using: there can be several signed in, or a channel of the account
+        const index = String(ytcfg.get("SESSION_INDEX") || "0"), channel = ytcfg.get("DELEGATED_SESSION_ID");
+        headers.Authorization = a; headers["X-Origin"] = location.origin; headers["X-Goog-AuthUser"] = /^\d{1,2}$/.test(index) ? index : "0";
+        if (channel && /^\d+$/.test(channel)) headers["X-Goog-PageId"] = channel;
+      }
     }
     const res = await fetch(`/youtubei/v1/${endpoint}?prettyPrint=false${query || ""}`, {
       method: "POST",
       credentials: auth ? "include" : "omit",
       headers,
+      signal: AbortSignal.timeout(30000),                              // without an answer, a panel would wait forever
       body: JSON.stringify(Object.assign({ context: ctx }, body))
     });
     if (!res.ok) throw new Error("HTTP " + res.status);
@@ -1555,7 +1595,8 @@
         dialog: pick("tp-yt-paper-dialog:not([aria-hidden=true])", 60000) || pick("ytmusic-settings-page", 60000)
       }
     };
-    post("X" + JSON.stringify(out, null, 1));
+    // The page can show the address of the account (its menu or settings)
+    post("X" + JSON.stringify(out, null, 1).replace(/[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+/g, "[email]"));
   }
 
   // ------------------------------------------------------------ Lyrics (from YouTube Music)
