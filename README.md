@@ -64,7 +64,7 @@ YouTube Music account (Premium works too: no ads).
 - **10 languages**: English, Spanish, Portuguese, French, German, Italian, Russian, Japanese, Chinese and Korean.
 
 <p align="center">
-  <img src="docs/screenshots/fullscreen-stargaze.jpg" width="98%" alt="Stargazing cat visualizer">
+  <img src="docs/screenshots/stargazing-cat.jpg" width="98%" alt="Stargazing cat visualizer">
 </p>
 <p align="center">
   <img src="docs/screenshots/fullscreen-led.jpg" width="49%" alt="LED equalizer visualizer">
@@ -72,16 +72,18 @@ YouTube Music account (Premium works too: no ads).
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/themes.png" width="820" alt="Some of the themes">
+  <img src="docs/screenshots/themes.png" width="820" alt="The built-in themes">
 </p>
 
 <p align="center">
   <img src="docs/screenshots/playlists.png" width="420" alt="Playlist editor with your YouTube Music playlists">
   &nbsp;
-  <img src="docs/screenshots/equalizer.png" width="420" alt="Equalizer with presets and AUTO">
+  <img src="docs/screenshots/equalizer.png" width="420" alt="Equalizer with presets, AUTO and MEM">
 </p>
 <p align="center">
-  <img src="docs/screenshots/mini-player.png" width="380" alt="Mini player">
+  <img src="docs/screenshots/update.png" width="480" alt="A new version is announced in the player, with an Update button">
+  &nbsp;
+  <img src="docs/screenshots/mini-player.png" width="360" alt="Mini player">
 </p>
 
 ## Download and install
